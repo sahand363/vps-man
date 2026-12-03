@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VPS-Man</title>
+<style>
+:root{--bg:#0b0d14;--panel:#121624;--panel2:#171c2e;--line:#232a40;--text:#e7eaf3;--mute:#8b93ad;--acc:#7c5cff;--acc2:#21d4fd;--ok:#2ecc8f;--warn:#ffb547;--bad:#ff5c7a;--r:14px}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+body:before{content:"";position:fixed;inset:-20%;background:radial-gradient(40% 40% at 15% 10%,#7c5cff22,transparent 70%),radial-gradient(35% 35% at 90% 90%,#21d4fd1c,transparent 70%);pointer-events:none;z-index:-1}
+a{color:var(--acc2)}
+.hidden{display:none!important}
+.grad{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
+/* login */
+#login{min-height:100vh;display:grid;place-items:center}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:var(--r);padding:22px}
+#login .card{width:340px;box-shadow:0 30px 80px #0008}
+#login h1{margin:0 0 4px;font-size:26px}
+input,select{width:100%;background:#0d1120;border:1px solid var(--line);color:var(--text);padding:10px 12px;border-radius:10px;outline:none;font:inherit}
+input:focus{border-color:var(--acc)}
+label{display:block;color:var(--mute);font-size:12px;margin:12px 0 6px}
+.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:7px 12px;border-radius:9px;cursor:pointer;font:inherit;font-size:13px;white-space:nowrap}
+.btn:hover{border-color:#3a4466}
+.btn.primary{background:linear-gradient(90deg,var(--acc),#5b7cff);border:0;color:#fff}
+.btn.danger{color:var(--bad);border-color:#ff5c7a55}
+.btn.danger:hover{background:#ff5c7a18}
+.btn.sm{padding:4px 9px;font-size:12px}
+.btn[disabled]{opacity:.35;cursor:not-allowed}
+.err{color:var(--bad);font-size:13px;min-height:18px;margin-top:10px}
+/* layout */
+#app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+aside{border-right:1px solid var(--line);padding:20px 14px;background:#0d101acc;backdrop-filter:blur(8px);position:sticky;top:0;height:100vh}
+.logo{font-weight:800;font-size:20px;padding:0 8px 2px}
+.ver{color:var(--mute);font-size:12px;padding:0 8px 18px}
+nav button{display:flex;gap:10px;align-items:center;width:100%;background:none;border:0;color:var(--mute);padding:10px 12px;border-radius:10px;cursor:pointer;font:inherit;text-align:left}
+nav button:hover{color:var(--text);background:#ffffff08}
+nav button.on{color:#fff;background:linear-gradient(90deg,#7c5cff33,#21d4fd11);box-shadow:inset 2px 0 0 var(--acc)}
+nav .ic{width:18px;text-align:center}
+aside .foot{position:absolute;bottom:18px;left:14px;right:14px}
+main{padding:26px 30px;min-width:0}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.top h2{margin:0;font-size:22px;flex:1}
+.search{max-width:260px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.stat .k{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.stat .v{font-size:26px;font-weight:700;margin-top:4px}
+.stat .s{color:var(--mute);font-size:12px}
+.bar{height:6px;border-radius:9px;background:#ffffff10;margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2))}
+table{width:100%;border-collapse:collapse}
+th{color:var(--mute);font-weight:500;font-size:12px;text-align:left;padding:10px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel)}
+td{padding:9px 10px;border-bottom:1px solid #1b2133;vertical-align:top}
+tr:hover td{background:#ffffff05}
+.tbl{max-height:calc(100vh - 170px);overflow:auto;padding:0}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.mute{color:var(--mute)}
+.b{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;border:1px solid var(--line);margin:1px 2px 1px 0}
+.b.ok{color:var(--ok);border-color:#2ecc8f55;background:#2ecc8f12}
+.b.warn{color:var(--warn);border-color:#ffb54755;background:#ffb54712}
+.b.bad{color:var(--bad);border-color:#ff5c7a55;background:#ff5c7a12}
+.b.acc{color:#b7a6ff;border-color:#7c5cff66;background:#7c5cff18}
+.acts{display:flex;gap:5px;flex-wrap:wrap}
+.chips{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+.chip{padding:5px 12px;border-radius:99px;border:1px solid var(--line);cursor:pointer;color:var(--mute);background:none;font:inherit;font-size:12px}
+.chip.on{color:#fff;border-color:var(--acc);background:#7c5cff22}
+.trunc{max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* modal */
+#modal{position:fixed;inset:0;background:#05070cb0;backdrop-filter:blur(4px);display:grid;place-items:center;z-index:9}
+#modal .card{width:min(640px,92vw);max-height:86vh;overflow:auto}
+.step{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:#0d1120}
+.step pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-all;color:var(--mute);font-size:12px}
+.row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+.opt{display:flex;gap:8px;align-items:center;margin:8px 0;color:var(--text)}
+.opt input{width:auto}
+#toast{position:fixed;bottom:20px;right:20px;padding:12px 16px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);box-shadow:0 10px 30px #0008;z-index:10}
+.spin{width:22px;height:22px;border:3px solid #ffffff22;border-top-color:var(--acc);border-radius:50%;animation:s 1s linear infinite;margin:40px auto}
+@keyframes s{to{transform:rotate(360deg)}}
+@media(max-width:800px){#app{grid-template-columns:1fr}aside{position:static;height:auto}aside .foot{position:static;margin-top:10px}main{padding:16px}}
+</style>
+</head>
+<body>
+
+<section id="login" class="hidden">
+  <form class="card" onsubmit="doLogin(event)">
+    <h1><span class="grad">VPS-Man</span></h1>
+    <div class="mute" id="lver"></div>
+    <label>Username</label><input id="lu" autocomplete="username" required>
+    <label>Password</label><input id="lp" type="password" autocomplete="current-password" required>
+    <div class="err" id="lerr"></div>
+    <button class="btn primary" style="width:100%;margin-top:6px;padding:10px">Sign in</button>
+  </form>
+</section>
+
+<section id="app" class="hidden">
+  <aside>
+    <div class="logo grad">VPS-Man</div>
+    <div class="ver" id="ver"></div>
+    <nav id="nav"></nav>
+    <div class="foot"><button class="btn" style="width:100%" onclick="logout()">Sign out</button></div>
+  </aside>
+  <main>
+    <div class="top"><h2 id="title"></h2><input class="search" id="q" placeholder="Search…" oninput="render()"><button class="btn" onclick="load(cur,true)">↻ Refresh</button></div>
+    <div id="view"></div>
+  </main>
+</section>
+
+<div id="modal" class="hidden"><div class="card" id="mbody"></div></div>
+<div id="toast" class="hidden"></div>
+
+<script>
+const API = location.pathname.replace(/\/$/,'') + '/api';
+const TABS = [
+  ['overview','◎','Overview'],['services','⚙','Services'],['packages','▦','Packages'],
+  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
+let cur = 'overview', data = {}, filter = {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtB = b => { if(!b) return '0 B'; const u=['B','KB','MB','GB','TB']; let i=0; while(b>=1024&&i<4){b/=1024;i++} return b.toFixed(i?1:0)+' '+u[i]; };
+const fmtUp = s => { const d=Math.floor(s/86400), h=Math.floor(s%86400/3600), m=Math.floor(s%3600/60); return (d?d+'d ':'')+h+'h '+m+'m'; };
+
+async function api(path, body){
+  const r = await fetch(API+path, body===undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json','X-VPSMan':'1'}, body:JSON.stringify(body)});
+  const j = await r.json().catch(()=>({}));
+  if(r.status===401 && path!=='/login'){ showLogin(); throw new Error('unauthorized'); }
+  if(!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function toast(msg, bad){ const t=$('toast'); t.textContent=msg; t.style.borderColor = bad?'#ff5c7a88':'#2ecc8f88'; t.classList.remove('hidden'); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.add('hidden'),3500); }
+
+function showLogin(){ $('app').classList.add('hidden'); $('login').classList.remove('hidden'); }
+async function doLogin(e){
+  e.preventDefault(); $('lerr').textContent='';
+  try{ await api('/login',{username:$('lu').value,password:$('lp').value}); boot(); }
+  catch(x){ $('lerr').textContent = x.message; }
+}
+async function logout(){ await api('/logout',{}).catch(()=>{}); showLogin(); }
+
+async function boot(){
+  try{
+    const me = await api('/me');
+    $('ver').textContent = me.version + ' · ' + me.username;
+    $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+    $('nav').innerHTML = TABS.map(([k,ic,n]) => `<button data-k="${k}" onclick="go('${k}')"><span class="ic">${ic}</span>${n}</button>`).join('');
+    go(location.hash.slice(1) || 'overview');
+  }catch(e){ if(e.message!=='unauthorized') toast(e.message,true); }
+}
+function go(k){ cur=k; location.hash=k; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('title').textContent = TABS.find(t=>t[0]===k)[2]; $('q').value=''; $('q').classList.toggle('hidden',['overview','cleanup','settings'].includes(k)); load(k); }
+async function load(k, force){
+  if(['cleanup','settings'].includes(k)){ render(); return; }
+  if(!data[k] || force){ $('view').innerHTML='<div class="spin"></div>'; try{ data[k] = await api('/'+k); }catch(e){ $('view').innerHTML=`<div class="card err">${esc(e.message)}</div>`; return; } }
+  if(cur===k) render();
+}
+const match = o => { const q=$('q').value.toLowerCase(); return !q || JSON.stringify(o).toLowerCase().includes(q); };
+function chips(k, opts){ const f=filter[k]||opts[0][0]; return `<div class="chips">${opts.map(([v,n])=>`<button class="chip ${f===v?'on':''}" onclick="filter['${k}']='${v}';render()">${n}</button>`).join('')}</div>`; }
+
+function render(){
+  reg.length=0; const v=$('view'), d=data[cur];
+  ({overview, services, packages, docker, ports, sites, cleanup, settings})[cur](v,d);
+}
+
+function overview(v,d){
+  const s=d.system;
+  v.innerHTML = `<div class="grid">
+   <div class="card stat"><div class="k">Server</div><div class="v" style="font-size:18px">${esc(s.hostname)}</div><div class="s">${esc(s.os)} · ${esc(s.kernel)}</div></div>
+   <div class="card stat"><div class="k">Uptime</div><div class="v">${fmtUp(s.uptime_sec)}</div><div class="s">load ${esc(s.load)} · ${s.cpus} CPU</div></div>
+   <div class="card stat"><div class="k">Memory</div><div class="v">${s.mem_pct.toFixed(0)}%</div><div class="s">${fmtB(s.mem_used)} of ${fmtB(s.mem_total)}</div><div class="bar"><i style="width:${s.mem_pct}%"></i></div></div>
+   <div class="card stat"><div class="k">Disk /</div><div class="v">${s.disk_pct.toFixed(0)}%</div><div class="s">${fmtB(s.disk_used)} of ${fmtB(s.disk_total)}</div><div class="bar"><i style="width:${s.disk_pct}%"></i></div></div>
+   <div class="card stat" style="cursor:pointer" onclick="go('services')"><div class="k">Services</div><div class="v">${d.services_active}</div><div class="s">active of ${d.services_total}</div></div>
+   <div class="card stat" style="cursor:pointer" onclick="go('ports')"><div class="k">Open ports</div><div class="v">${d.ports_total}</div><div class="s">${d.ports_public} reachable from outside</div></div>
+   <div class="card stat" style="cursor:pointer" onclick="go('sites')"><div class="k">Websites</div><div class="v">${d.sites_total}</div><div class="s">nginx · apache · caddy</div></div>
+   <div class="card stat" style="cursor:pointer" onclick="go('docker')"><div class="k">Docker</div><div class="v" style="font-size:18px">${d.docker?'Installed':'Not installed'}</div><div class="s">containers & images</div></div>
+  </div>`;
+}
+
+const stateB = a => a==='active'?'<span class="b ok">active</span>':a==='failed'?'<span class="b bad">failed</span>':`<span class="b">${esc(a)}</span>`;
+const prot = p => p?'<span class="b warn" title="Protected: removing it could lock you out">protected</span>':'';
+const reg=[]; const R=o=>(reg.push(o), reg.length-1);
+function act(kind, op, target, label, cls='', extra={}){ return `<button class="btn sm ${cls}" onclick="confirmAct(reg[${R({kind,op,target,...extra})}])">${esc(label)}</button>`; }
+
+function services(v,d){
+  const f=filter.services||'all';
+  const rows=(d||[]).filter(s=>match(s) && (f==='all'||(f==='active'&&s.active==='active')||(f==='inactive'&&s.active!=='active')||(f==='failed'&&s.active==='failed')));
+  v.innerHTML = chips('services',[['all','All'],['active','Active'],['inactive','Inactive'],['failed','Failed']]) + `<div class="card tbl"><table><tr><th>Service</th><th>State</th><th>Boot</th><th>Description</th><th></th></tr>${rows.map(s=>`<tr>
+    <td class="mono">${esc(s.name)} ${prot(s.protected)}</td><td>${stateB(s.active)} <span class="mute">${esc(s.sub)}</span></td><td>${esc(s.enabled||'')}</td><td class="mute trunc">${esc(s.description)}</td>
+    <td><div class="acts">${s.active==='active'?act('service','restart',s.name,'Restart')+act('service','stop',s.name,'Stop'):act('service','start',s.name,'Start')}
+    ${s.enabled==='enabled'?act('service','disable',s.name,'Disable'):s.enabled==='disabled'?act('service','enable',s.name,'Enable'):''}
+    ${s.protected?'':act('service','remove',s.name,'Uninstall','danger')}</div></td></tr>`).join('')}</table></div>`;
+}
+
+function packages(v,d){
+  const f=filter.packages||'manual';
+  const rows=(d||[]).filter(p=>match(p) && (f==='all'||(f==='manual'&&p.manual)||(f==='deps'&&!p.manual)));
+  v.innerHTML = chips('packages',[['manual','Installed by you'],['deps','Dependencies'],['all','All']]) + `<div class="mute" style="margin:-4px 0 10px">${rows.length} packages</div><div class="card tbl"><table><tr><th>Package</th><th>Version</th><th>Source</th><th>Size</th><th>Summary</th><th></th></tr>${rows.slice(0,800).map(p=>`<tr>
+    <td class="mono">${esc(p.name)} ${prot(p.protected)}</td><td class="mono mute">${esc(p.version)}</td><td><span class="b acc">${esc(p.manager)}</span></td><td class="mute">${p.size_kb?fmtB(p.size_kb*1024):''}</td><td class="mute trunc">${esc(p.summary)}</td>
+    <td>${p.protected?'':act('package','remove',p.name,'Uninstall','danger',{manager:p.manager})}</td></tr>`).join('')}</table></div>`;
+}
+
+function docker(v,d){
+  if(!d.available){ v.innerHTML='<div class="card mute">Docker is not installed on this server.</div>'; return; }
+  const cs=(d.containers||[]).filter(match), is=(d.images||[]).filter(match);
+  v.innerHTML = `<h3>Containers</h3><div class="card tbl"><table><tr><th>Name</th><th>Image</th><th>State</th><th>Ports</th><th></th></tr>${cs.map(c=>`<tr>
+    <td class="mono">${esc(c.name)}</td><td class="mono mute">${esc(c.image)}</td><td>${c.state==='running'?'<span class="b ok">running</span>':`<span class="b">${esc(c.state)}</span>`} <span class="mute">${esc(c.status)}</span></td><td class="mono mute trunc">${esc(c.ports)}</td>
+    <td><div class="acts">${c.state==='running'?act('container','restart',c.id,'Restart')+act('container','stop',c.id,'Stop'):act('container','start',c.id,'Start')}${act('container','remove',c.id,'Remove','danger')}</div></td></tr>`).join('')||'<tr><td class="mute">No containers</td></tr>'}</table></div>
+    <h3>Images</h3><div class="card tbl"><table><tr><th>Repository</th><th>Tag</th><th>Size</th><th></th></tr>${is.map(i=>`<tr><td class="mono">${esc(i.repo)}</td><td class="mono mute">${esc(i.tag)}</td><td class="mute">${esc(i.size)}</td><td>${act('image','remove',i.id,'Remove','danger')}</td></tr>`).join('')}</table></div>`;
+}
+
+function ports(v,d){
+  const f=filter.ports||'all';
+  const rows=(d||[]).filter(p=>match(p) && (f==='all'||(f==='public'&&p.public)||(f==='shared'&&p.shared)||(f==='tcp'&&p.proto.startsWith('tcp'))||(f==='udp'&&p.proto.startsWith('udp'))));
+  v.innerHTML = chips('ports',[['all','All'],['public','Public'],['shared','Shared by several programs'],['tcp','TCP'],['udp','UDP']]) + `<div class="card tbl"><table><tr><th>Port</th><th>Proto</th><th>Address</th><th>Program(s)</th><th></th></tr>${rows.map(p=>`<tr>
+    <td class="mono" style="font-size:14px"><b>${p.port}</b> ${p.shared?'<span class="b warn">shared</span>':''}</td><td><span class="b">${esc(p.proto)}</span></td>
+    <td class="mono">${esc(p.address)} ${p.public?'<span class="b bad">public</span>':'<span class="b ok">local</span>'}</td>
+    <td>${(p.procs||[]).map(x=>`<div><b>${esc(x.name)}</b> <span class="mute mono">pid ${x.pid} · ${esc(x.user)}</span> ${x.unit?`<span class="b acc">${esc(x.unit)}</span>`:''} ${x.container?`<span class="b acc">🐳 ${esc(x.container)}</span>`:''}<div class="mono mute trunc" title="${esc(x.cmdline)}">${esc(x.cmdline)}</div></div>`).join('')||'<span class="mute">unknown (kernel / other namespace)</span>'}</td>
+    <td><div class="acts">${(p.procs||[]).map(x=>x.unit?act('service','restart',x.unit,'Restart '+x.name):act('process','kill',String(x.pid),'Kill '+x.pid,'danger')).join('')}</div></td></tr>`).join('')}</table></div>`;
+}
+
+function sites(v,d){
+  const rows=(d||[]).filter(match);
+  if(!rows.length){ v.innerHTML='<div class="card mute">No websites found in nginx, Apache or Caddy config.</div>'; return; }
+  v.innerHTML = `<div class="card tbl"><table><tr><th>Domain</th><th>Type</th><th>Stack</th><th>Root / Backend</th><th>Server</th><th></th></tr>${rows.map(s=>{
+    const dis = s.enabled_link==='(disabled)';
+    return `<tr><td><b>${esc((s.domains||['_']).join(', '))}</b><div>${s.ssl?'<span class="b ok">HTTPS</span>':'<span class="b warn">HTTP</span>'}${dis?'<span class="b bad">disabled</span>':''}</div></td>
+    <td><span class="b acc">${esc(s.type)}</span> ${s.version?`<span class="mute">${esc(s.version)}</span>`:''}</td>
+    <td>${(s.stack||[]).map(x=>`<span class="b">${esc(x)}</span>`).join('')}${s.database?`<div class="mute">DB: <span class="mono">${esc(s.database)}</span></div>`:''}</td>
+    <td class="mono mute">${esc(s.root||'')}${s.disk_bytes?` <span class="b">${fmtB(s.disk_bytes)}</span>`:''}${s.proxy_pass?`<div>→ ${esc(s.proxy_pass)}</div>`:''}${s.backend?`<div>${esc(s.backend)}</div>`:''}${s.fastcgi?`<div>fcgi ${esc(s.fastcgi)}</div>`:''}</td>
+    <td><span class="b">${esc(s.server)}</span><div class="mono mute trunc" title="${esc(s.config_file)}">${esc(s.config_file)}</div></td>
+    <td><div class="acts">${dis?act('site','enable',s.config_file,'Enable','',{root:s.root||''}):act('site','disable',s.config_file,'Disable','',{root:s.root||''})}
+    <button class="btn sm danger" onclick="siteRemove(reg[${R(s)}])">Remove</button></div></td></tr>`}).join('')}</table></div>`;
+}
+
+function cleanup(v){
+  const c=[['apt','Unused packages & cache','apt autoremove + apt clean'],['journal','System logs','shrink journald to 200 MB'],['docker','Docker leftovers','stopped containers, dangling images'],['tmp','Old temp files','/tmp files older than 7 days']];
+  v.innerHTML = `<div class="grid">${c.map(([k,n,s])=>`<div class="card stat"><div class="v" style="font-size:17px">${n}</div><div class="s" style="margin:6px 0 14px">${s}</div>${act('cleanup',k,k,'Clean')}</div>`).join('')}</div>`;
+}
+
+function settings(v){
+  v.innerHTML = `<form class="card" style="max-width:420px" onsubmit="saveCreds(event)"><h3 style="margin-top:0">Change username / password</h3>
+   <label>Current password</label><input id="cp" type="password" required>
+   <label>New username (optional)</label><input id="nu">
+   <label>New password (optional, min 8)</label><input id="np" type="password">
+   <div class="err" id="serr"></div><button class="btn primary">Save</button>
+   <p class="mute" style="font-size:12px">You can also change these from the SSH menu: run <span class="mono">vps-man</span>.</p></form>`;
+}
+async function saveCreds(e){ e.preventDefault(); try{ await api('/credentials',{current:$('cp').value,new_username:$('nu').value,new_password:$('np').value}); toast('Saved. Please sign in again.'); showLogin(); }catch(x){ $('serr').textContent=x.message; } }
+
+function siteRemove(s){
+  confirmAct({kind:'site',op:'remove',target:s.config_file,root:s.root||''}, `
+    ${s.root?`<label class="opt"><input type="checkbox" id="o_files" onchange="replan()"> Also delete site files <span class="mono mute">${esc(s.root)}</span></label>`:''}
+    ${s.database?`<label class="opt"><input type="checkbox" id="o_db" onchange="replan()"> Also drop database <span class="mono mute">${esc(s.database)}</span></label>`:''}
+    <div class="mute" style="font-size:12px">A backup is always made in /var/backups/vps-man first.</div>`);
+}
+
+let pending=null;
+async function confirmAct(req, extraHTML=''){
+  pending={...req};
+  $('mbody').innerHTML = `<h3 style="margin-top:0">Review before running</h3>${extraHTML}<div id="plan"><div class="spin"></div></div>
+    <div class="row"><button class="btn" onclick="closeM()">Cancel</button><button class="btn primary" id="runb" disabled onclick="runAct()">Run</button></div>`;
+  $('modal').classList.remove('hidden'); replan();
+}
+async function replan(){
+  if($('o_files')) pending.delete_files=$('o_files').checked;
+  if($('o_db')) pending.drop_db=$('o_db').checked;
+  try{ const p=await api('/plan',pending); $('plan').innerHTML = p.steps.map((s,i)=>`<div class="step"><b>${i+1}.</b> ${esc(s.desc)}<pre>$ ${esc(s.cmd)}</pre></div>`).join(''); $('runb').disabled=false; }
+  catch(e){ $('plan').innerHTML=`<div class="err">${esc(e.message)}</div>`; $('runb').disabled=true; }
+}
+async function runAct(){
+  $('runb').disabled=true; $('plan').innerHTML='<div class="spin"></div>';
+  try{
+    const r=await api('/execute',pending), ok=r.results.every(x=>x.ok);
+    $('plan').innerHTML = r.results.map(x=>`<div class="step"><span class="b ${x.ok?'ok':'bad'}">${x.ok?'done':'failed'}</span> ${esc(x.step.desc)}${x.output?`<pre>${esc(x.output)}</pre>`:''}</div>`).join('');
+    $('runb').outerHTML='<button class="btn primary" onclick="closeM()">Close</button>';
+    toast(ok?'Done':'A step failed', !ok);
+    data={}; 
+  }catch(e){ $('plan').innerHTML=`<div class="err">${esc(e.message)}</div>`; }
+}
+function closeM(){ $('modal').classList.add('hidden'); if(!data[cur]) load(cur); }
+window.onhashchange=()=>{ const k=location.hash.slice(1); if(k&&k!==cur&&TABS.some(t=>t[0]===k)) go(k); };
+boot();
+</script>
+</body>
+</html>
