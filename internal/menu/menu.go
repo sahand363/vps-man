@@ -172,7 +172,7 @@ func Run() {
 			if security.FirewallStatus().Active {
 				runPlan(actions.Request{Kind: "security", Op: "firewall-off", Target: "fw"})
 			} else {
-				runPlan(actions.Request{Kind: "security", Op: "firewall-on", Target: "fw"})
+				runPlan(actions.Request{Kind: "security", Op: "firewall-on", Target: "fw", Value: choosePorts()})
 			}
 		case "11":
 			f := security.Fail2banStatus()
@@ -495,4 +495,53 @@ func sslMenu() {
 	case "4":
 		runPlan(actions.Request{Kind: "ssl", Op: "panel-self", Target: "-"})
 	}
+}
+
+// choosePorts asks which listening ports stay open when the firewall turns on.
+func choosePorts() string {
+	c, _ := config.Load()
+	pp := 0
+	if c != nil {
+		pp = c.Port
+	}
+	ps := security.ListenPorts(security.FirewallStatus(), pp, security.SSHPorts())
+	var list []security.FwPort
+	fmt.Println("\n  Programs listening on the internet (SSH and panel always stay open):")
+	for _, p := range ps {
+		if p.Locked {
+			continue
+		}
+		list = append(list, p)
+		mark := green + "[x]" + reset
+		if !p.Suggested {
+			mark = "[ ]"
+		}
+		fmt.Printf("  %s %2d) %5d/%s  %s %s%s%s\n", mark, len(list), p.Port, p.Proto, strings.Join(p.Programs, ","), dim, p.Note, reset)
+	}
+	if len(list) == 0 {
+		return ""
+	}
+	a := strings.ToLower(ask("Enter = keep the [x] ones open, 'all', 'none', or numbers to keep open (e.g. 1 3): "))
+	var keep []string
+	for i, p := range list {
+		on := p.Suggested
+		switch a {
+		case "":
+		case "all":
+			on = true
+		case "none":
+			on = false
+		default:
+			on = false
+			for _, f := range strings.Fields(strings.ReplaceAll(a, ",", " ")) {
+				if f == strconv.Itoa(i+1) {
+					on = true
+				}
+			}
+		}
+		if on {
+			keep = append(keep, fmt.Sprintf("%d/%s", p.Port, p.Proto))
+		}
+	}
+	return strings.Join(keep, ",")
 }

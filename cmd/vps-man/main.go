@@ -55,6 +55,19 @@ func main() {
 		if err := security.SetSSH(os.Args[2], os.Args[3:]...); err != nil {
 			log.Fatal(err)
 		}
+	case "blocklist": // internal helper: vps-man blocklist add <ip> <method> [note] | rm <ip>
+		var err error
+		switch {
+		case len(os.Args) >= 5 && os.Args[2] == "add":
+			err = security.BlockListAdd(os.Args[3], os.Args[4], strings.Join(os.Args[5:], " "))
+		case len(os.Args) == 4 && os.Args[2] == "rm":
+			err = security.BlockListRemove(os.Args[3])
+		default:
+			log.Fatal("usage: vps-man blocklist add <ip> <method> [note] | rm <ip>")
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
 	case "setcert": // internal helper: vps-man setcert <cert> <key> <domain|->
 		if len(os.Args) != 5 {
 			log.Fatal("usage: vps-man setcert <cert.pem> <key.pem> <domain|->")

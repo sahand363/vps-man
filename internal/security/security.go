@@ -421,6 +421,7 @@ type Status struct {
 	X11             string    `json:"x11"`
 	Firewall        Firewall  `json:"firewall"`
 	Fail2ban        Fail2ban  `json:"fail2ban"`
+	Blocked         []Blocked `json:"blocked"`
 	Congestion      string    `json:"congestion"`
 	BBR             bool      `json:"bbr"`
 	AutoUpdates     bool      `json:"auto_updates"`
@@ -439,7 +440,7 @@ func GetStatus(panelPort int) Status {
 	s := Status{SSHPorts: SSHPorts(), SocketActivated: SocketActivated(), RootLogin: get(m, "permitrootlogin", "?"),
 		PasswordAuth: get(m, "passwordauthentication", "?"), MaxAuthTries: get(m, "maxauthtries", "6"),
 		LoginGrace: get(m, "logingracetime", "120"), X11: get(m, "x11forwarding", "no"),
-		Firewall: FirewallStatus(), Fail2ban: Fail2banStatus(), Keys: Keys(), PanelPort: panelPort,
+		Firewall: FirewallStatus(), Fail2ban: Fail2banStatus(), Blocked: BlockList(), Keys: Keys(), PanelPort: panelPort,
 		AptBased: have("apt-get"), Time: time.Now()}
 	s.Congestion, s.BBR = BBR()
 	for _, u := range LoginUsers() {
@@ -626,4 +627,153 @@ func Summary() (accepted, failed int, top []Attacker) {
 		top = top[:15]
 	}
 	return
+}
+
+// ---------- per-port firewall view ----------
+
+// FwPort is one port a program listens on from the internet, with its firewall state.
+type FwPort struct {
+	Port      int      `json:"port"`
+	Proto     string   `json:"proto"` // tcp / udp
+	Programs  []string `json:"programs"`
+	Container string   `json:"container,omitempty"`
+	Allowed   bool     `json:"allowed"`   // the firewall lets it in (always true when the firewall is off)
+	Locked    bool     `json:"locked"`    // SSH / panel: always kept open
+	Suggested bool     `json:"suggested"` // keep open by default when turning the firewall on
+	Note      string   `json:"note,omitempty"`
+}
+
+var noisyUDP = map[int]bool{68: true, 546: true, 5353: true, 323: true}
+
+// FirewallAllowsProto is FirewallAllows that also respects tcp/udp and port ranges.
+func FirewallAllowsProto(fw Firewall, port int, proto string) bool {
+	if !fw.Active {
+		return true
+	}
+	if fw.Tool == "firewalld" {
+		for _, l := range strings.Split(fw.Rules, "\n") {
+			l = strings.TrimSpace(l)
+			if strings.HasPrefix(l, "ports:") {
+				for _, f := range strings.Fields(strings.TrimPrefix(l, "ports:")) {
+					if inRange(f, port, proto) {
+						return true
+					}
+				}
+			}
+			if strings.HasPrefix(l, "services:") {
+				svc := " " + strings.TrimPrefix(l, "services:") + " "
+				if (port == 22 && strings.Contains(svc, " ssh ")) || (port == 80 && strings.Contains(svc, " http ")) || (port == 443 && strings.Contains(svc, " https ")) {
+					return proto == "tcp" || port == 443 && strings.Contains(svc, " http3 ")
+				}
+			}
+		}
+		return false
+	}
+	for _, l := range strings.Split(fw.Rules, "\n") {
+		if !strings.Contains(l, "ALLOW") || strings.Contains(l, "(out)") {
+			continue
+		}
+		if i := strings.Index(l, "]"); i >= 0 {
+			l = l[i+1:]
+		}
+		f := strings.Fields(l)
+		if len(f) > 0 && inRange(f[0], port, proto) {
+			return true
+		}
+	}
+	return false
+}
+
+// inRange matches "443", "443/tcp", "8000:9000/udp", "8000-9000/tcp".
+func inRange(spec string, port int, proto string) bool {
+	p := spec
+	if i := strings.Index(spec, "/"); i >= 0 {
+		p = spec[:i]
+		if spec[i+1:] != proto {
+			return false
+		}
+	}
+	p = strings.ReplaceAll(p, "-", ":")
+	for _, part := range strings.Split(p, ",") {
+		lo, hi, ok := strings.Cut(part, ":")
+		a, err := strconv.Atoi(lo)
+		if err != nil {
+			continue
+		}
+		b := a
+		if ok {
+			if b, err = strconv.Atoi(hi); err != nil {
+				continue
+			}
+		}
+		if port >= a && port <= b {
+			return true
+		}
+	}
+	return false
+}
+
+// ListenPorts lists every port programs listen on from the internet, merged by port+proto.
+func ListenPorts(fw Firewall, panelPort int, sshPorts []int) []FwPort {
+	ports, _ := scan.Ports()
+	locked := map[int]bool{panelPort: true}
+	for _, p := range sshPorts {
+		locked[p] = true
+	}
+	idx := map[string]int{}
+	var res []FwPort
+	for _, p := range ports {
+		if !p.Public {
+			continue
+		}
+		proto := strings.TrimSuffix(p.Proto, "6")
+		if proto == "udp" && noisyUDP[p.Port] {
+			continue
+		}
+		k := proto + strconv.Itoa(p.Port)
+		i, ok := idx[k]
+		if !ok {
+			fp := FwPort{Port: p.Port, Proto: proto, Locked: locked[p.Port] && proto == "tcp"}
+			fp.Allowed = fp.Locked && !fw.Active || FirewallAllowsProto(fw, p.Port, proto)
+			fp.Suggested = true
+			if name, risky := riskyPorts[p.Port]; risky {
+				fp.Suggested, fp.Note = false, name+": usually should not face the internet"
+			}
+			if fp.Locked {
+				fp.Note = "SSH / panel, always open"
+			}
+			res = append(res, fp)
+			i = len(res) - 1
+			idx[k] = i
+		}
+		for _, pr := range p.Procs {
+			if !contains(res[i].Programs, pr.Name) {
+				res[i].Programs = append(res[i].Programs, pr.Name)
+			}
+			if pr.Container != "" {
+				res[i].Container = pr.Container
+			}
+		}
+	}
+	for i := range res {
+		if res[i].Container != "" || contains(res[i].Programs, "docker-proxy") {
+			res[i].Note = strings.TrimPrefix(res[i].Note+"; ", "; ") + "Docker-published ports skip ufw rules"
+		}
+	}
+	sort.Slice(res, func(a, b int) bool {
+		if res[a].Port != res[b].Port {
+			return res[a].Port < res[b].Port
+		}
+		return res[a].Proto < res[b].Proto
+	})
+	return res
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

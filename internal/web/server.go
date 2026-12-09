@@ -62,6 +62,9 @@ func Run(cfg *config.Config) error {
 	api.HandleFunc("POST /api/credentials", s.authed(s.changeCreds))
 	api.HandleFunc("GET /api/security", s.authed(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, security.GetStatus(s.cfg.Port)) }))
 	api.HandleFunc("POST /api/security/keygen", s.authed(s.keygen))
+	api.HandleFunc("GET /api/fw/ports", s.authed(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, security.ListenPorts(security.FirewallStatus(), s.cfg.Port, security.SSHPorts()))
+	}))
 	api.HandleFunc("GET /api/ssl", s.authed(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, ssl.GetStatus()) }))
 	api.HandleFunc("POST /api/ssl/dns", s.authed(func(w http.ResponseWriter, r *http.Request) {
 		var b struct{ Domains []string }
@@ -203,6 +206,7 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad json")
 		return
 	}
+	req.Client = clientIP(r)
 	steps, err := actions.Plan(req)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -218,6 +222,7 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// the plan is rebuilt server-side; the client never sends commands
+	req.Client = clientIP(r)
 	steps, err := actions.Plan(req)
 	if err != nil {
 		writeErr(w, 400, err.Error())

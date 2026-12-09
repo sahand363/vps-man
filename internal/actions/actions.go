@@ -29,6 +29,7 @@ type Request struct {
 	Value   string   `json:"value,omitempty"` // extra parameter (new port, setting value, protocol…)
 	Domains []string `json:"domains,omitempty"`
 	Email   string   `json:"email,omitempty"`
+	Client  string   `json:"-"` // IP of the panel user (set by the server, never from JSON)
 }
 
 type Step struct {

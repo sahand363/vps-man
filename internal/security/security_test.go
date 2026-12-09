@@ -17,3 +17,29 @@ func TestParseLine(t *testing.T) {
 		}
 	}
 }
+
+func TestFirewallAllowsProto(t *testing.T) {
+	fw := Firewall{Tool: "ufw", Active: true, Rules: `Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] 22/tcp                     ALLOW IN    Anywhere
+[ 2] 443                        ALLOW IN    Anywhere
+[ 3] 8000:9000/udp              ALLOW IN    Anywhere
+[ 4] 3306/tcp                   DENY IN     Anywhere
+[ 5] 22/tcp (v6)                ALLOW IN    Anywhere (v6)`}
+	cases := []struct {
+		port  int
+		proto string
+		want  bool
+	}{{22, "tcp", true}, {22, "udp", false}, {443, "udp", true}, {8500, "udp", true}, {8500, "tcp", false}, {3306, "tcp", false}, {80, "tcp", false}}
+	for _, c := range cases {
+		if got := FirewallAllowsProto(fw, c.port, c.proto); got != c.want {
+			t.Errorf("%d/%s = %v, want %v", c.port, c.proto, got, c.want)
+		}
+	}
+	fd := Firewall{Tool: "firewalld", Active: true, Rules: "public (active)\n  services: ssh dhcpv6-client https\n  ports: 8443/tcp 51820/udp\n"}
+	if !FirewallAllowsProto(fd, 51820, "udp") || FirewallAllowsProto(fd, 51820, "tcp") || !FirewallAllowsProto(fd, 443, "tcp") {
+		t.Error("firewalld parse")
+	}
+}

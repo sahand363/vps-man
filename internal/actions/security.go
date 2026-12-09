@@ -170,15 +170,43 @@ func planSecurity(r Request) ([]Step, error) {
 		if c != nil {
 			allow = append(allow, c.Port)
 		}
+		// extra ports the user chose to keep open: "443/tcp,51820/udp"
+		var extra []string
+		seen := map[string]bool{}
+		for _, p := range allow {
+			seen[fmt.Sprintf("%d/tcp", p)] = true
+		}
+		for _, f := range strings.Split(r.Value, ",") {
+			f = strings.TrimSpace(f)
+			if f == "" {
+				continue
+			}
+			ps, proto, ok := strings.Cut(f, "/")
+			n, err := intIn(ps, 1, 65535)
+			if !ok || err != nil || (proto != "tcp" && proto != "udp") {
+				return nil, fmt.Errorf("invalid port %q (use 443/tcp)", f)
+			}
+			k := fmt.Sprintf("%d/%s", n, proto)
+			if !seen[k] {
+				seen[k] = true
+				extra = append(extra, k)
+			}
+		}
 		if tool == "ufw" {
 			for _, p := range allow {
 				steps = append(steps, Step{fmt.Sprintf("Allow %d/tcp (SSH / panel) so you stay connected", p), fmt.Sprintf("ufw allow %d/tcp", p)})
+			}
+			for _, k := range extra {
+				steps = append(steps, Step{"Keep " + k + " open", "ufw allow " + k})
 			}
 			steps = append(steps, Step{"Turn ufw on (deny incoming, allow outgoing)", "ufw default deny incoming && ufw default allow outgoing && ufw --force enable"})
 		} else {
 			steps = append(steps, Step{"Start firewalld", "systemctl enable --now firewalld"})
 			for _, p := range allow {
 				steps = append(steps, Step{fmt.Sprintf("Allow %d/tcp (SSH / panel)", p), fmt.Sprintf("firewall-cmd --permanent --add-port=%d/tcp", p)})
+			}
+			for _, k := range extra {
+				steps = append(steps, Step{"Keep " + k + " open", "firewall-cmd --permanent --add-port=" + k})
 			}
 			steps = append(steps, Step{"Reload firewalld", "firewall-cmd --reload"})
 		}
@@ -214,7 +242,7 @@ func planSecurity(r Request) ([]Step, error) {
 		pp := fmt.Sprintf("%d/%s", n, proto)
 		if fw.Tool == "ufw" {
 			if r.Op == "fw-allow" {
-				return []Step{{"Allow " + pp, "ufw allow " + pp}}, nil
+				return []Step{{"Allow " + pp, "ufw delete deny " + pp + " >/dev/null 2>&1; ufw allow " + pp}}, nil
 			}
 			return []Step{{"Remove allow rule for " + pp, "ufw delete allow " + pp + " || true"}, {"Block " + pp, "ufw deny " + pp}}, nil
 		}
@@ -273,10 +301,64 @@ func planSecurity(r Request) ([]Step, error) {
 		if ip == nil {
 			return nil, errors.New("invalid IP")
 		}
-		if out("command -v fail2ban-client") == "" || out("systemctl is-active fail2ban") != "active" {
-			return nil, errors.New("turn on brute-force protection (fail2ban) first")
+		a := ip.String()
+		if ip.IsLoopback() || ip.IsUnspecified() {
+			return nil, errors.New("refusing to ban a local address")
 		}
-		return []Step{{map[string]string{"ban": "Ban ", "unban": "Unban "}[r.Op] + ip.String(), fmt.Sprintf("fail2ban-client set sshd %sip %s", r.Op, ip.String())}}, nil
+		f2b := out("command -v fail2ban-client") != "" && out("systemctl is-active fail2ban") == "active"
+		fw := security.FirewallStatus()
+		note := strings.Map(func(c rune) rune {
+			if c < 32 || strings.ContainsRune("'\"`$\\", c) {
+				return -1
+			}
+			return c
+		}, r.Value)
+		if len(note) > 80 {
+			note = note[:80]
+		}
+		if r.Op == "ban" {
+			if r.Client == a || security.MyIPs()[a] {
+				return nil, errors.New("that is your own IP; banning it would lock you out")
+			}
+			var st []Step
+			method := ""
+			switch {
+			case fw.Active && fw.Tool == "ufw":
+				method = "ufw"
+				st = append(st, Step{"Block every connection from " + a + " (firewall, permanent)", "ufw prepend deny from " + a})
+			case fw.Active && fw.Tool == "firewalld":
+				method = "firewalld"
+				fam := "ipv4"
+				if ip.To4() == nil {
+					fam = "ipv6"
+				}
+				st = append(st, Step{"Block every connection from " + a + " (firewall, permanent)",
+					fmt.Sprintf("firewall-cmd --permanent --add-rich-rule='rule family=%s source address=%s drop' && firewall-cmd --reload", fam, a)})
+			case f2b:
+				method = "fail2ban"
+				st = append(st, Step{"Ban " + a + " with fail2ban (turn on the firewall for a permanent block)", "fail2ban-client set sshd banip " + a})
+			default:
+				return nil, errors.New("turn on the firewall (or fail2ban) first")
+			}
+			if f2b && method != "fail2ban" {
+				st = append(st, Step{"Also drop it from fail2ban's list (the firewall rule replaces it)", "fail2ban-client unban " + a + " >/dev/null 2>&1 || true"})
+			}
+			st = append(st, Step{"Add " + a + " to VPS-Man's banned list (undo anytime with Unban)", fmt.Sprintf("%s blocklist add %s %s %s", self, a, method, q(note))})
+			return st, nil
+		}
+		var st []Step
+		switch security.BlockedMethod(a) {
+		case "ufw":
+			st = append(st, Step{"Remove the firewall block for " + a, "ufw delete deny from " + a})
+		case "firewalld":
+			st = append(st, Step{"Remove the firewall block for " + a,
+				fmt.Sprintf("firewall-cmd --permanent --remove-rich-rule='rule family=ipv4 source address=%[1]s drop' 2>/dev/null; firewall-cmd --permanent --remove-rich-rule='rule family=ipv6 source address=%[1]s drop' 2>/dev/null; firewall-cmd --reload", a)})
+		}
+		if f2b {
+			st = append(st, Step{"Unban " + a + " in fail2ban (every jail)", "fail2ban-client unban " + a + " || true"})
+		}
+		st = append(st, Step{"Remove " + a + " from the banned list", self + " blocklist rm " + a})
+		return st, nil
 	case "auto-updates-on":
 		if out("command -v apt-get") != "" {
 			return []Step{{"Install unattended-upgrades", installCmd("unattended-upgrades")},

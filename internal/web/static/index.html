@@ -260,7 +260,7 @@ function keyDlg(users){ askVal('Create a login key', `<div class="mute">A new ed
 }); }
 const FIX={ 'ssh-port':()=>portDlg(), keys:()=>keyDlg(data.security.users), password:()=>confirmAct(secReq('ssh-set','PasswordAuthentication','no')),
   root:()=>confirmAct(secReq('ssh-set','PermitRootLogin','prohibit-password')), maxauth:()=>confirmAct(secReq('ssh-set','MaxAuthTries','3')),
-  fail2ban:()=>f2bDlg(data.security.fail2ban), firewall:()=>confirmAct(secReq('firewall-on','fw')), ports:()=>document.getElementById('audit').scrollIntoView({behavior:'smooth'}),
+  fail2ban:()=>f2bDlg(data.security.fail2ban), firewall:()=>fwOnDlg(), ports:()=>document.getElementById('audit').scrollIntoView({behavior:'smooth'}),
   updates:()=>confirmAct(secReq('auto-updates-on','upd')), bbr:()=>confirmAct(secReq('bbr-on','bbr')) };
 const sel=(id,opts,cur)=>`<select id="${id}">${opts.map(o=>`<option ${o===cur?'selected':''}>${o}</option>`).join('')}</select>`;
 
@@ -285,26 +285,54 @@ function security(v,s){
 
   <div class="two" style="margin-top:14px">
   <div class="card"><h3 style="margin-top:0">Firewall ${fw.active?'<span class="b ok">on</span>':'<span class="b bad">off</span>'} <span class="mute" style="font-size:13px">${esc(fw.tool||'not installed')}</span></h3>
-   ${fw.active?sec('firewall-off','Turn off','danger'):sec('firewall-on','Turn on','primary')}
-   <div class="mute" style="font-size:12px;margin-top:6px">Your SSH and panel ports are always allowed before the firewall turns on.</div>
+   ${fw.active?sec('firewall-off','Turn off','danger'):'<button class="btn sm primary" onclick="fwOnDlg()">Turn on</button>'}
+   <div class="mute" style="font-size:12px;margin-top:6px">Your SSH and panel ports are always allowed. You choose which other ports stay open.</div>
    ${fw.active?`<div class="inl"><input id="fp" type="number" placeholder="port" style="width:100px">${sel('fpr',['tcp','udp'],'tcp')}<button class="btn sm" onclick="confirmAct(secReq('fw-allow',$('fp').value,$('fpr').value))">Allow</button><button class="btn sm danger" onclick="confirmAct(secReq('fw-deny',$('fp').value,$('fpr').value))">Block</button></div>
    ${fw.tool==='ufw'?`<div class="inl"><input id="frn" type="number" placeholder="rule #" style="width:100px"><button class="btn sm danger" onclick="confirmAct(secReq('fw-delete',$('frn').value))">Delete rule</button></div>`:''}
    <pre class="box">${esc(fw.rules)}</pre>`:''}</div>
   <div class="card"><h3 style="margin-top:0">Brute-force protection ${f.active?'<span class="b ok">on</span>':'<span class="b bad">off</span>'}</h3>
    ${f.active?`<div>${f.max_retry} wrong logins in ${f.find_min} min → banned ${f.ban_min} min on every port</div>`:'<div class="mute">Uses fail2ban to block IPs that keep guessing passwords.</div>'}
    <div class="inl"><button class="btn sm ${f.active?'':'primary'}" onclick="f2bDlg(data.security.fail2ban)">${f.active?'Change settings':'Turn on'}</button>${f.active?sec('f2b-off','Turn off','danger'):''}</div>
-   ${f.active?`<div class="inl"><input id="bip" placeholder="IP to ban"><button class="btn sm danger" onclick="confirmAct(secReq('ban',$('bip').value))">Ban</button></div>
-   <div class="mute" style="margin-top:8px">Banned now (${(f.banned||[]).length})</div><div>${(f.banned||[]).map(ip=>`<span class="b bad mono">${esc(ip)}</span> ${act('security','unban',ip,'Unban')}`).join(' ')||'<span class="mute">none</span>'}</div>`:''}</div>
+   ${f.active?`<div class="mute" style="margin-top:8px">Auto-banned by fail2ban now (${(f.banned||[]).length})</div><div>${(f.banned||[]).map(ip=>`<span class="b bad mono">${esc(ip)}</span> ${act('security','unban',ip,'Unban')}`).join(' ')||'<span class="mute">none</span>'}</div>`:''}</div>
   <div class="card"><h3 style="margin-top:0">Network & updates</h3>
    <div class="chk"><div class="t">TCP BBR<div class="mute" style="font-size:12px">now: ${esc(s.congestion)}</div></div>${s.bbr?sec('bbr-off','Turn off'):sec('bbr-on','Turn on','primary')}</div>
    <div class="chk"><div class="t">Automatic security updates</div>${s.auto_updates?'<span class="b ok">on</span>':sec('auto-updates-on','Turn on','primary')}</div></div>
   </div>
 
+  <h3>Banned IPs</h3><div class="card tbl"><div class="inl" style="margin:0 0 10px"><input id="bip" placeholder="IP to ban" style="width:180px"><input id="bnote" placeholder="note (optional)" style="width:200px"><button class="btn sm danger" onclick="confirmAct(secReq('ban',$('bip').value.trim(),$('bnote').value))">Ban</button></div>
+   ${(s.blocked||[]).length?`<table><tr><th>IP</th><th>Note</th><th>Banned</th><th>How</th><th></th></tr>${s.blocked.map(b=>`<tr><td class="mono"><b>${esc(b.ip)}</b></td><td>${esc(b.note||'')}</td><td class="mute">${esc(new Date(b.at).toLocaleString())}</td><td><span class="b">${esc(b.method)}</span></td><td>${act('security','unban',b.ip,'Unban')}</td></tr>`).join('')}</table>`:'<div class="mute">Nobody banned by hand. IPs you ban stay here until you unban them.</div>'}</div>
+  <h3>Ports &amp; firewall</h3><div class="card tbl" id="fwports"><div class="spin"></div></div>
   <h3 id="audit">Port security check</h3><div class="card tbl">${(s.risks||[]).length?`<table><tr><th>Port</th><th>Program</th><th>Risk</th><th>Advice</th><th></th></tr>${s.risks.map(r=>`<tr>
    <td class="mono"><b>${r.port}</b>/${r.proto}</td><td>${esc(r.program||'?')}${r.container?` <span class="b acc">🐳 ${esc(r.container)}</span>`:''}${r.service?`<div class="mute">${esc(r.service)}</div>`:''}</td>
    <td>${r.severity==='high'?'<span class="b bad">high</span>':r.severity==='ok'?'<span class="b ok">blocked</span>':'<span class="b">open</span>'}</td><td class="mute">${esc(r.advice)}</td>
    <td>${fw.active&&r.severity!=='ok'?act('security','fw-deny',String(r.port),'Block','danger',{value:r.proto}):''}</td></tr>`).join('')}</table>`:'<div class="mute" style="padding:14px">Only SSH, the panel and web ports face the internet. 👍</div>'}</div>
   </div>`;
+  loadFwPorts(fw);
+}
+const progs=p=>`${esc((p.programs||[]).join(', ')||'?')}${p.container?` <span class="b acc">🐳 ${esc(p.container)}</span>`:''}${p.note?`<div class="mute" style="font-size:12px">${esc(p.note)}</div>`:''}`;
+async function loadFwPorts(fw){
+  const el=$('fwports'); if(!el) return;
+  let ps; try{ ps=await api('/fw/ports'); }catch(e){ el.innerHTML='<div class="mute" style="padding:14px">'+esc(e.message)+'</div>'; return; }
+  if(!ps||!ps.length){ el.innerHTML='<div class="mute" style="padding:14px">No program listens on a public port.</div>'; return; }
+  el.innerHTML=`<table><tr><th>Port</th><th>Program</th><th>Status</th><th></th></tr>${ps.map(p=>`<tr><td class="mono"><b>${p.port}</b>/${p.proto}</td><td>${progs(p)}</td>
+   <td>${!fw.active?'<span class="b">open (firewall off)</span>':p.allowed?'<span class="b ok">open</span>':'<span class="b bad">blocked</span>'}</td>
+   <td>${p.locked||!fw.active?'':p.allowed?act('security','fw-deny',String(p.port),'Block','danger',{value:p.proto}):act('security','fw-allow',String(p.port),'Open','primary',{value:p.proto})}</td></tr>`).join('')}</table>`;
+}
+async function fwOnDlg(){
+  askVal('Turn on the firewall','<div class="spin"></div>',()=>{});
+  let ps=[]; try{ ps=await api('/fw/ports'); }catch(e){}
+  const rows=ps.map((p,i)=>`<label class="chk" style="cursor:pointer"><input type="checkbox" class="fwk" data-k="${p.port}/${p.proto}" ${p.suggested||p.locked?'checked':''} ${p.locked?'disabled':''} style="width:auto;margin-right:10px">
+     <div class="t"><span class="mono"><b>${p.port}</b>/${p.proto}</span> ${progs(p)}</div></label>`).join('');
+  askVal('Turn on the firewall',`<div class="mute">Everything not ticked will be blocked from the internet. Ticked = stays open. You can change any port later.</div>
+   <div style="margin:10px 0">${rows||'<div class="mute">No other program listens on a public port.</div>'}</div>
+   <div class="inl" style="margin-top:0"><button class="btn sm" id="fwall">Tick all</button><button class="btn sm" id="fwnone">Untick all</button></div>
+   <label>Also open (optional, e.g. 8443/tcp 51820/udp)</label><input id="fwx" placeholder="port/proto …">`,()=>{
+    const ks=[...document.querySelectorAll('.fwk')].filter(c=>c.checked&&!c.disabled).map(c=>c.dataset.k);
+    ks.push(...$('fwx').value.trim().split(/[\s,]+/).filter(Boolean).map(x=>x.includes('/')?x:x+'/tcp'));
+    confirmAct(secReq('firewall-on','fw',ks.join(',')));
+  });
+  $('fwall').onclick=()=>document.querySelectorAll('.fwk').forEach(c=>c.checked=true);
+  $('fwnone').onclick=()=>document.querySelectorAll('.fwk').forEach(c=>{ if(!c.disabled) c.checked=false; });
 }
 
 let es=null;
@@ -317,7 +345,7 @@ function ssh(v,d){
    <div class="card stat"><div class="k">Banned IPs</div><div class="v">${d.fail2ban.active?(d.fail2ban.banned||[]).length:'–'}</div><div class="s">${d.fail2ban.active?'fail2ban on':'fail2ban off'}</div></div></div>
   <div class="two" style="margin-top:14px">
    <div class="card"><h3 style="margin-top:0">Who is connected</h3>${(d.sessions||[]).map(x=>`<div class="chk"><div class="t"><b>${esc(x.user)}</b> <span class="mono mute">${esc(x.tty)}</span><div class="mute" style="font-size:12px">${esc(x.from||'local')} · since ${esc(x.since)}</div></div>${/^pts\/\d+$/.test(x.tty)?act('security','session-kill',x.tty.split('/')[1],'Disconnect','danger'):''}</div>`).join('')||'<div class="mute">Nobody</div>'}</div>
-   <div class="card"><h3 style="margin-top:0">Top attackers (24h)</h3>${(d.top||[]).map(a=>`<div class="chk"><div class="t"><span class="mono">${esc(a.ip)}</span> <span class="b bad">${a.count}</span><div class="mute trunc" style="font-size:12px">tried: ${esc(a.users)}</div></div>${d.fail2ban.active?act('security','ban',a.ip,'Ban','danger'):''}</div>`).join('')||'<div class="mute">No failed logins 👍</div>'}</div></div>
+   <div class="card"><h3 style="margin-top:0">Top attackers (24h)</h3>${(d.top||[]).map(a=>`<div class="chk"><div class="t"><span class="mono">${esc(a.ip)}</span> <span class="b bad">${a.count}</span><div class="mute trunc" style="font-size:12px">tried: ${esc(a.users)}</div></div>${act('security','ban',a.ip,'Ban','danger',{value:'SSH attacker ('+a.count+' tries)'})}</div>`).join('')||'<div class="mute">No failed logins 👍</div>'}</div></div>
   <h3>Live <span class="b ok" id="livedot">● connecting</span></h3><div class="card" id="feed"></div>`;
   stopFeed(); es=new EventSource(API+'/ssh/stream');
   es.onopen=()=>{ $('livedot').textContent='● live'; };
