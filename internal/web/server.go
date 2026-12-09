@@ -295,7 +295,7 @@ func (s *Server) keygen(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sshSummary(w http.ResponseWriter, r *http.Request) {
 	acc, fail, top := security.Summary()
 	writeJSON(w, map[string]any{"sessions": security.Sessions(), "accepted_24h": acc, "failed_24h": fail,
-		"top": top, "fail2ban": security.Fail2banStatus()})
+		"top": top, "fail2ban": security.Fail2banStatus(), "blocked": security.BlockList()})
 }
 
 // sshStream follows the SSH log as Server-Sent Events until the browser disconnects.

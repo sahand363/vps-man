@@ -253,7 +253,7 @@ function keyDlg(users){ askVal('Create a login key', `<div class="mute">A new ed
   try{ const r=await api('/security/keygen',{user:$('ku').value,comment:$('kc').value});
     const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([r.private_key],{type:'application/octet-stream'})); a.download='vps-'+r.user+'-ed25519'; a.click();
     $('mbody').innerHTML=`<h3 style="margin-top:0">Key created</h3><p>The private key downloaded as <b class="mono">vps-${esc(r.user)}-ed25519</b>. Keep it safe; it can't be downloaded again.</p>
-    <div class="mute">Log in with it:</div><pre class="box">ssh -i vps-${esc(r.user)}-ed25519 -p ${data.security?data.security.ssh_ports[0]:22} ${esc(r.user)}@${location.hostname}</pre>
+    <div class="mute">Log in with it:</div><pre class="box">ssh -i vps-${esc(r.user)}-ed25519 -p ${(()=>{const p=(data.security&&data.security.ssh_ports)||[22];return p.filter(x=>x!==22).pop()||p[0]})()} ${esc(r.user)}@${location.hostname}</pre>
     <div class="mute">PuTTY: open the file in PuTTYgen → Save private key (.ppk). Windows 10/11 can use the ssh command above directly.</div>
     <div class="mute" style="margin-top:8px">Public key:</div><pre class="box">${esc(r.public_key)}</pre><div class="row"><button class="btn primary" onclick="data={};closeM()">Done</button></div>`;
   }catch(e){ toast(e.message,true); }
@@ -338,14 +338,18 @@ async function fwOnDlg(){
 let es=null;
 function stopFeed(){ if(es){ es.close(); es=null; } }
 function ssh(v,d){
+  const man=d.blocked||[], auto=(d.fail2ban.active?d.fail2ban.banned||[]:[]).filter(ip=>!man.some(b=>b.ip===ip));
+  const isBan=ip=>man.some(b=>b.ip===ip)||auto.includes(ip);
+  const top=(d.top||[]).slice().sort((a,b)=>isBan(a.ip)-isBan(b.ip));
   v.innerHTML=`<div class="grid">
    <div class="card stat"><div class="k">Logins (24h)</div><div class="v" style="color:var(--ok)">${d.accepted_24h}</div></div>
    <div class="card stat"><div class="k">Failed attempts (24h)</div><div class="v" style="color:var(--bad)">${d.failed_24h}</div></div>
    <div class="card stat"><div class="k">Open sessions</div><div class="v">${(d.sessions||[]).length}</div></div>
-   <div class="card stat"><div class="k">Banned IPs</div><div class="v">${d.fail2ban.active?(d.fail2ban.banned||[]).length:'–'}</div><div class="s">${d.fail2ban.active?'fail2ban on':'fail2ban off'}</div></div></div>
+   <div class="card stat" style="cursor:pointer" onclick="document.getElementById('bancard').scrollIntoView({behavior:'smooth'})"><div class="k">Banned IPs</div><div class="v">${man.length+auto.length}</div><div class="s">${man.length} by you · ${auto.length} by fail2ban</div></div></div>
   <div class="two" style="margin-top:14px">
    <div class="card"><h3 style="margin-top:0">Who is connected</h3>${(d.sessions||[]).map(x=>`<div class="chk"><div class="t"><b>${esc(x.user)}</b> <span class="mono mute">${esc(x.tty)}</span><div class="mute" style="font-size:12px">${esc(x.from||'local')} · since ${esc(x.since)}</div></div>${/^pts\/\d+$/.test(x.tty)?act('security','session-kill',x.tty.split('/')[1],'Disconnect','danger'):''}</div>`).join('')||'<div class="mute">Nobody</div>'}</div>
-   <div class="card"><h3 style="margin-top:0">Top attackers (24h)</h3>${(d.top||[]).map(a=>`<div class="chk"><div class="t"><span class="mono">${esc(a.ip)}</span> <span class="b bad">${a.count}</span><div class="mute trunc" style="font-size:12px">tried: ${esc(a.users)}</div></div>${act('security','ban',a.ip,'Ban','danger',{value:'SSH attacker ('+a.count+' tries)'})}</div>`).join('')||'<div class="mute">No failed logins 👍</div>'}</div></div>
+   <div class="card"><h3 style="margin-top:0">Top attackers (24h)</h3>${top.map(a=>`<div class="chk" style="${isBan(a.ip)?'opacity:.55':''}"><div class="t"><span class="mono">${esc(a.ip)}</span> <span class="b bad">${a.count}</span> ${isBan(a.ip)?'<span class="b ok">banned</span>':''}<div class="mute trunc" style="font-size:12px">tried: ${esc(a.users)}</div></div>${isBan(a.ip)?act('security','unban',a.ip,'Unban'):act('security','ban',a.ip,'Ban','danger',{value:'SSH attacker ('+a.count+' tries)'})}</div>`).join('')||'<div class="mute">No failed logins 👍</div>'}</div></div>
+  <h3 id="bancard">Banned IPs</h3><div class="card tbl">${man.length+auto.length?`<table><tr><th>IP</th><th>Note</th><th>Banned</th><th>By</th><th></th></tr>${man.map(b=>`<tr><td class="mono"><b>${esc(b.ip)}</b></td><td>${esc(b.note||'')}</td><td class="mute">${esc(new Date(b.at).toLocaleString())}</td><td><span class="b">you · ${esc(b.method)}</span></td><td>${act('security','unban',b.ip,'Unban')}</td></tr>`).join('')}${auto.map(ip=>`<tr><td class="mono">${esc(ip)}</td><td class="mute">too many wrong logins</td><td class="mute">–</td><td><span class="b">fail2ban (temporary)</span></td><td>${act('security','unban',ip,'Unban')}</td></tr>`).join('')}</table>`:'<div class="mute">Nobody is banned. IPs you ban show up here, and you can unban them anytime.</div>'}</div>
   <h3>Live <span class="b ok" id="livedot">● connecting</span></h3><div class="card" id="feed"></div>`;
   stopFeed(); es=new EventSource(API+'/ssh/stream');
   es.onopen=()=>{ $('livedot').textContent='● live'; };
