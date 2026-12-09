@@ -19,14 +19,16 @@ import (
 )
 
 type Request struct {
-	Kind    string `json:"kind"`   // service, package, container, image, process, site, cleanup
-	Op      string `json:"op"`     // start, stop, restart, enable, disable, remove, kill, ...
-	Target  string `json:"target"` // name / id / pid / site config file
-	Manager string `json:"manager,omitempty"`
-	Root    string `json:"root,omitempty"` // site root (to pick the right block)
-	Files   bool   `json:"delete_files,omitempty"`
-	DropDB  bool   `json:"drop_db,omitempty"`
-	Value   string `json:"value,omitempty"` // extra parameter (new port, setting value, protocol…)
+	Kind    string   `json:"kind"`   // service, package, container, image, process, site, cleanup
+	Op      string   `json:"op"`     // start, stop, restart, enable, disable, remove, kill, ...
+	Target  string   `json:"target"` // name / id / pid / site config file
+	Manager string   `json:"manager,omitempty"`
+	Root    string   `json:"root,omitempty"` // site root (to pick the right block)
+	Files   bool     `json:"delete_files,omitempty"`
+	DropDB  bool     `json:"drop_db,omitempty"`
+	Value   string   `json:"value,omitempty"` // extra parameter (new port, setting value, protocol…)
+	Domains []string `json:"domains,omitempty"`
+	Email   string   `json:"email,omitempty"`
 }
 
 type Step struct {
@@ -52,7 +54,7 @@ func out(cmd string) string {
 }
 
 func Plan(r Request) ([]Step, error) {
-	if r.Kind != "site" && r.Kind != "cleanup" && !safeName.MatchString(r.Target) {
+	if r.Kind != "site" && r.Kind != "cleanup" && r.Kind != "ssl" && !safeName.MatchString(r.Target) {
 		return nil, errors.New("invalid target name")
 	}
 	switch r.Kind {
@@ -85,6 +87,8 @@ func Plan(r Request) ([]Step, error) {
 		return planCleanup(r.Op)
 	case "security":
 		return planSecurity(r)
+	case "ssl":
+		return planSSL(r)
 	}
 	return nil, errors.New("unknown kind")
 }

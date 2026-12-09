@@ -8,6 +8,7 @@ A single-binary panel that shows **everything running on your VPS** and lets you
 - **Ports**: every listening TCP and bound UDP socket, with the process, user, systemd unit and Docker container behind it. Ports held by more than one program (SO_REUSEPORT, forked workers, different IPs, TCP+UDP) are flagged **shared**.
 - **Sites**: nginx, Apache and Caddy virtual hosts with type detection (WordPress + version + DB, Laravel, Joomla, Drupal, PHP, Node / Next.js, static, reverse proxy) and stack (PHP-FPM version, MySQL, the process behind `proxy_pass`). Disable, enable, or remove with an automatic backup in `/var/backups/vps-man`.
 - **Security**: a security score with one-click fixes. Change the SSH port safely (the old port stays open until you log in on the new one), turn password and root login off, limit tries per connection, create an ed25519 login key (private key downloads once and is never kept), firewall on/off with allow/block/delete rules (ufw or firewalld; SSH and panel ports are always kept open), brute-force protection with fail2ban (tries, window, ban time, ban/unban IPs), TCP BBR, automatic security updates, and a port check that flags databases, Redis, Docker API and other risky services open to the internet. Lock-out guards refuse changes that would cut you off (e.g. password login off with no key installed).
+- **SSL**: free Let's Encrypt certificates for nginx/Apache sites in one click (certbot installed if missing, ports 80/443 opened, optional http→https redirect), DNS check before issuing, expiry countdown for every certificate on the server, renew / test renewal / auto-renew, force HTTPS, delete unused certificates, and a real certificate for the panel itself on your own domain (auto-restarts after renewal).
 - **SSH live**: who is connected (with disconnect), logins and failed attempts in the last 24 hours, top attacking IPs (with ban), and a live feed of the SSH log.
 - **Cleanup**: apt autoremove/clean, journald vacuum, docker prune, old /tmp files.
 - **Every action shows its exact commands first** (dry-run) and is logged to `/etc/vps-man/actions.log`. Critical packages and services (ssh, systemd, kernel, apt, network…) are protected.
@@ -31,7 +32,8 @@ Run `vps-man` as root any time. The top shows the version, status and panel addr
  4) Regenerate secret path     11) Brute-force protection (fail2ban)
  5) Restart panel              12) BBR on / off
  6) View panel logs            13) Live SSH log
- 7) Update VPS-Man             14) Uninstall VPS-Man
+ 7) Update VPS-Man             14) SSL certificates
+                               15) Uninstall VPS-Man
 ```
 
 Other commands: `vps-man url`, `vps-man update`, `vps-man uninstall`, `vps-man version`.

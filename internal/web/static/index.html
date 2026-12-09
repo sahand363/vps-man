@@ -123,7 +123,7 @@ pre.box{background:#0d1120;border:1px solid var(--line);border-radius:10px;paddi
 const API = location.pathname.replace(/\/$/,'') + '/api';
 const TABS = [
   ['overview','◎','Overview'],['services','⚙','Services'],['packages','▦','Packages'],
-  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['security','⛨','Security'],['ssh','◉','SSH live'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
+  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['security','⛨','Security'],['ssl','🔒','SSL'],['ssh','◉','SSH live'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
 let cur = 'overview', data = {}, filter = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -156,7 +156,7 @@ async function boot(){
     go(location.hash.slice(1) || 'overview');
   }catch(e){ if(e.message!=='unauthorized') toast(e.message,true); }
 }
-function go(k){ cur=k; location.hash=k; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('title').textContent = TABS.find(t=>t[0]===k)[2]; $('q').value=''; $('q').classList.toggle('hidden',['overview','cleanup','settings','security','ssh'].includes(k)); if(k!=='ssh') stopFeed(); load(k); }
+function go(k){ cur=k; location.hash=k; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('title').textContent = TABS.find(t=>t[0]===k)[2]; $('q').value=''; $('q').classList.toggle('hidden',['overview','cleanup','settings','security','ssh','ssl'].includes(k)); if(k!=='ssh') stopFeed(); load(k); }
 async function load(k, force){
   if(['cleanup','settings'].includes(k)){ render(); return; }
   if(!data[k] || force){ $('view').innerHTML='<div class="spin"></div>'; try{ data[k] = await api('/'+({ssh:'ssh/summary'}[k]||k)); }catch(e){ $('view').innerHTML=`<div class="card err">${esc(e.message)}</div>`; return; } }
@@ -167,7 +167,7 @@ function chips(k, opts){ const f=filter[k]||opts[0][0]; return `<div class="chip
 
 function render(){
   reg.length=0; const v=$('view'), d=data[cur];
-  ({overview, services, packages, docker, ports, sites, security, ssh, cleanup, settings})[cur](v,d);
+  ({overview, services, packages, docker, ports, sites, security, ssh, ssl, cleanup, settings})[cur](v,d);
 }
 
 function overview(v,d){
@@ -327,6 +327,42 @@ function ssh(v,d){
     row.innerHTML = e.kind==='other'||e.kind==='closed' ? `<span class="mono">${esc(e.raw)}</span>` :
       `<b>${esc(e.kind)}</b> <span class="mute">${esc(e.time)}</span> · user <b>${esc(e.user)}</b> · <span class="mono">${esc(e.ip)}</span> ${esc(e.how||'')}`;
     f.prepend(row); while(f.children.length>400) f.lastChild.remove(); };
+}
+
+const daysB=d=>d==null?'':`<span class="b ${d<7?'bad':d<21?'warn':'ok'}">${d<0?'expired':d+' days'}</span>`;
+async function dnsInfo(domains){
+  try{ const r=await api('/ssl/dns',{domains}); return r.map(x=>`<div class="chk"><span class="dot ${x.ok||x.proxied?'ok':'bad'}"></span><div class="t mono">${esc(x.domain)}<div class="mute" style="font-size:12px">${x.ips&&x.ips.length?'→ '+x.ips.map(esc).join(', '):'does not resolve'}${x.ok?' ✓ this server':x.proxied?' (Cloudflare proxy, OK if the origin is this server)':' ✗ this server is '+esc(x.server_ip)}</div></div></div>`).join(''); }
+  catch(e){ return ''; }
+}
+function issueDlg(site, panel){
+  const ds=site?site.domains.filter(d=>d&&d!=='_'&&!d.startsWith('*')&&d!=='localhost').join(' '):(data.ssl.panel_domain||'');
+  askVal(panel?'SSL for the panel':'Get a free certificate', `<div class="mute">${panel?'Use a domain that points to this server; the panel will open on https://domain:'+(data.security?data.security.panel_port:'port')+'/…':'Let\'s Encrypt, renewed automatically every ~60 days.'}</div>
+   <label>Domain${panel?'':'s (space separated)'}</label><input id="sd" value="${esc(ds)}" placeholder="example.com www.example.com">
+   <label>Email for expiry notices (optional)</label><input id="se" value="${esc(data.ssl.email||'')}">
+   ${panel?'':`<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="sr" checked style="width:auto"> Redirect http:// to https://</label>`}
+   <div id="dnsr" style="margin-top:10px"></div><button class="btn sm" id="dnsb" style="margin-top:6px">Check DNS</button>`, ()=>{
+    const domains=$('sd').value.trim().toLowerCase().split(/[\s,]+/).filter(Boolean);
+    confirmAct({kind:'ssl',op:panel?'panel':'issue',target:site?site.config_file:'-',domains,email:$('se').value.trim(),value:$('sr')&&$('sr').checked?'redirect':''});
+  });
+  $('dnsb').onclick=async()=>{ $('dnsr').innerHTML='<span class="mute">checking…</span>'; $('dnsr').innerHTML=await dnsInfo($('sd').value.trim().toLowerCase().split(/[\s,]+/).filter(Boolean)); };
+}
+function ssl(v,s){
+  window._sites=s.sites||[];
+  v.innerHTML=`<div class="sec"><div class="two">
+   <div class="card"><h3 style="margin-top:0">Let's Encrypt</h3>
+    <div class="chk"><div class="t">certbot</div>${s.certbot?'<span class="b ok">installed</span>':act('ssl','install-certbot','-','Install','primary')}</div>
+    <div class="chk"><div class="t">Auto-renew<div class="mute" style="font-size:12px">${esc(s.renew_how||'')}</div></div>${s.auto_renew?'<span class="b ok">on</span>':act('ssl','auto-renew-on','-','Turn on','primary')}</div>
+    ${s.certbot?`<div class="inl">${act('ssl','renew-all','-','Renew due now')}${act('ssl','renew-test','-','Test renewal')}</div>`:''}</div>
+   <div class="card"><h3 style="margin-top:0">Panel certificate</h3>
+    <div>${s.panel_le?'<span class="b ok">Let\'s Encrypt</span> '+esc(s.panel_domain):'<span class="b warn">self-signed</span> <span class="mute">browsers show a warning</span>'}</div>
+    <div class="inl"><button class="btn sm primary" onclick="issueDlg(null,true)">${s.panel_le?'Change domain':'Use a real domain + SSL'}</button>${s.panel_le?act('ssl','panel-self','-','Back to self-signed'):''}</div></div></div>
+   <h3>Websites</h3><div class="card tbl">${(s.sites||[]).length?`<table><tr><th>Site</th><th>Server</th><th>HTTPS</th><th>Expires</th><th></th></tr>${s.sites.map((x,i)=>`<tr><td><b>${esc((x.domains||[]).join(', ')||'(no domain)')}</b><div class="mute mono trunc" style="font-size:11px">${esc(x.config_file)}</div></td><td>${esc(x.server)}${x.disabled?' <span class="b">disabled</span>':''}</td>
+     <td>${x.ssl?'<span class="b ok">yes</span>':'<span class="b bad">no</span>'}</td><td>${daysB(x.days_left)}</td>
+     <td>${x.server==='caddy'?'<span class="mute">automatic</span>':(x.domains||[]).some(d=>d&&d!=='_'&&d!=='localhost')&&!x.disabled?`<button class="btn sm ${x.ssl?'':'primary'}" onclick="issueDlg(_sites[${i}])">${x.ssl?'New certificate':'Get SSL'}</button>`:''}</td></tr>`).join('')}</table>`:'<div class="mute" style="padding:14px">No nginx / Apache / Caddy sites found.</div>'}</div>
+   <h3>Certificates</h3><div class="card tbl">${(s.certs||[]).length?`<table><tr><th>Domains</th><th>Issuer</th><th>Expires</th><th>Used by</th><th></th></tr>${s.certs.map(c=>`<tr><td><b>${esc((c.domains||[]).join(', '))}</b><div class="mute mono" style="font-size:11px">${esc(c.file)}</div></td>
+     <td>${esc(c.issuer||'')}${c.self_signed?' <span class="b warn">self-signed</span>':''}</td><td>${c.error?'<span class="b bad">'+esc(c.error)+'</span>':daysB(c.days_left)+`<div class="mute" style="font-size:11px">${esc((c.not_after||'').slice(0,10))}</div>`}</td>
+     <td>${(c.used_by||[]).map(esc).join(', ')||'<span class="mute">unused</span>'}</td>
+     <td>${c.source==='letsencrypt'?act('ssl','renew',c.name,'Renew')+act('ssl','redirect',c.name,'Force HTTPS')+((c.used_by||[]).length?'':act('ssl','delete',c.name,'Delete','danger')):''}</td></tr>`).join('')}</table>`:'<div class="mute" style="padding:14px">No certificates yet.</div>'}</div></div>`;
 }
 
 function cleanup(v){

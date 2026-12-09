@@ -20,6 +20,7 @@ import (
 	"github.com/sahand363/vps-man/internal/auth"
 	"github.com/sahand363/vps-man/internal/config"
 	"github.com/sahand363/vps-man/internal/security"
+	"github.com/sahand363/vps-man/internal/ssl"
 	"github.com/sahand363/vps-man/internal/sysinfo"
 	"github.com/sahand363/vps-man/internal/version"
 )
@@ -116,6 +117,7 @@ func Run() {
 			"Brute-force protection (fail2ban)",
 			"BBR on / off",
 			"Live SSH log",
+			"SSL certificates",
 			"Uninstall VPS-Man",
 		}
 		for i, it := range items {
@@ -192,6 +194,8 @@ func Run() {
 			fmt.Println(dim + "Following the SSH log. Press Ctrl+C to go back." + reset)
 			liveLog()
 		case "14":
+			sslMenu()
+		case "15":
 			if strings.ToLower(ask("Type 'uninstall' to remove VPS-Man completely: ")) == "uninstall" {
 				Uninstall()
 				return
@@ -440,4 +444,55 @@ func liveLog() {
 		fmt.Printf("%s%-9s%s %s  user=%s  ip=%s %s\n", col, e.Kind, reset, e.Time, e.User, e.IP, e.How)
 	}
 	cmd.Wait()
+}
+
+func sslMenu() {
+	st := ssl.GetStatus()
+	fmt.Println()
+	if len(st.Certs) == 0 {
+		fmt.Println(dim + "  No certificates found." + reset)
+	}
+	for _, c := range st.Certs {
+		col := green
+		if c.DaysLeft < 7 {
+			col = red
+		} else if c.DaysLeft < 21 {
+			col = yellow
+		}
+		kind := c.Source
+		if c.SelfSigned {
+			kind += ", self-signed"
+		}
+		fmt.Printf("  %s%4d days%s  %-30s %s(%s) %s%s\n", col, c.DaysLeft, reset, strings.Join(c.Domains, ","), dim, kind, strings.Join(c.UsedBy, ", "), reset)
+	}
+	auto := red + "off" + reset
+	if st.AutoRenew {
+		auto = green + "on (" + st.RenewHow + ")" + reset
+	}
+	fmt.Printf("\n  Auto-renew: %s   Panel domain: %s\n\n", auto, map[bool]string{true: st.PanelDomain, false: "none (self-signed)"}[st.PanelDomain != ""])
+	fmt.Println("  1) Get a Let's Encrypt certificate for the panel (needs a domain pointing here)")
+	fmt.Println("  2) Renew all due certificates")
+	fmt.Println("  3) Turn on auto-renew")
+	fmt.Println("  4) Back to self-signed panel certificate")
+	fmt.Println(dim + "  Certificates for websites: panel → SSL tab." + reset)
+	switch ask("Choose (Enter = back): ") {
+	case "1":
+		d := strings.ToLower(ask("Domain (e.g. panel.example.com): "))
+		if d == "" {
+			return
+		}
+		for _, r := range ssl.DNSCheck([]string{d}) {
+			if !r.OK && !r.Proxied {
+				fmt.Printf("  %s! %s points to %v, this server is %s%s\n", yellow, d, r.IPs, r.ServerIP, reset)
+			}
+		}
+		e := ask("Email for expiry notices (optional): ")
+		runPlan(actions.Request{Kind: "ssl", Op: "panel", Target: "-", Domains: []string{d}, Email: e})
+	case "2":
+		runPlan(actions.Request{Kind: "ssl", Op: "renew-all", Target: "-"})
+	case "3":
+		runPlan(actions.Request{Kind: "ssl", Op: "auto-renew-on", Target: "-"})
+	case "4":
+		runPlan(actions.Request{Kind: "ssl", Op: "panel-self", Target: "-"})
+	}
 }

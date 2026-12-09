@@ -19,6 +19,7 @@ import (
 	"github.com/sahand363/vps-man/internal/config"
 	"github.com/sahand363/vps-man/internal/scan"
 	"github.com/sahand363/vps-man/internal/security"
+	"github.com/sahand363/vps-man/internal/ssl"
 	"github.com/sahand363/vps-man/internal/sysinfo"
 	"github.com/sahand363/vps-man/internal/version"
 )
@@ -61,6 +62,18 @@ func Run(cfg *config.Config) error {
 	api.HandleFunc("POST /api/credentials", s.authed(s.changeCreds))
 	api.HandleFunc("GET /api/security", s.authed(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, security.GetStatus(s.cfg.Port)) }))
 	api.HandleFunc("POST /api/security/keygen", s.authed(s.keygen))
+	api.HandleFunc("GET /api/ssl", s.authed(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, ssl.GetStatus()) }))
+	api.HandleFunc("POST /api/ssl/dns", s.authed(func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ Domains []string }
+		json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&b)
+		var ok []string
+		for _, d := range b.Domains {
+			if ssl.ValidDomain(d) && len(ok) < 20 {
+				ok = append(ok, d)
+			}
+		}
+		writeJSON(w, ssl.DNSCheck(ok))
+	}))
 	api.HandleFunc("GET /api/ssh/summary", s.authed(s.sshSummary))
 	api.HandleFunc("GET /api/ssh/stream", s.authed(s.sshStream))
 

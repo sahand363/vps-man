@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"log"
@@ -52,6 +53,21 @@ func main() {
 			log.Fatal("usage: vps-man sshset <Key> <value>...")
 		}
 		if err := security.SetSSH(os.Args[2], os.Args[3:]...); err != nil {
+			log.Fatal(err)
+		}
+	case "setcert": // internal helper: vps-man setcert <cert> <key> <domain|->
+		if len(os.Args) != 5 {
+			log.Fatal("usage: vps-man setcert <cert.pem> <key.pem> <domain|->")
+		}
+		if _, err := tls.LoadX509KeyPair(os.Args[2], os.Args[3]); err != nil {
+			log.Fatal("certificate/key do not load: ", err)
+		}
+		c, err := config.Load()
+		if err != nil {
+			log.Fatal(err)
+		}
+		c.CertFile, c.KeyFile, c.Domain = os.Args[2], os.Args[3], strings.TrimPrefix(os.Args[4], "-")
+		if err := c.Save(); err != nil {
 			log.Fatal(err)
 		}
 	case "version", "-v", "--version":
