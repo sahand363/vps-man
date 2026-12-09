@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type Proc struct {
@@ -104,9 +105,14 @@ func procInfo(pid int, cIP map[string]string) Proc {
 	return p
 }
 
-var uidCache = map[string]string{}
+var (
+	uidMu    sync.Mutex
+	uidCache = map[string]string{}
+)
 
 func uidName(uid string) string {
+	uidMu.Lock()
+	defer uidMu.Unlock()
 	if n, ok := uidCache[uid]; ok {
 		return n
 	}

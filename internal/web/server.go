@@ -1,8 +1,11 @@
 package web
 
 import (
+	"bufio"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -15,6 +18,7 @@ import (
 	"github.com/sahand363/vps-man/internal/auth"
 	"github.com/sahand363/vps-man/internal/config"
 	"github.com/sahand363/vps-man/internal/scan"
+	"github.com/sahand363/vps-man/internal/security"
 	"github.com/sahand363/vps-man/internal/sysinfo"
 	"github.com/sahand363/vps-man/internal/version"
 )
@@ -55,6 +59,10 @@ func Run(cfg *config.Config) error {
 	api.HandleFunc("POST /api/plan", s.authed(s.plan))
 	api.HandleFunc("POST /api/execute", s.authed(s.execute))
 	api.HandleFunc("POST /api/credentials", s.authed(s.changeCreds))
+	api.HandleFunc("GET /api/security", s.authed(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, security.GetStatus(s.cfg.Port)) }))
+	api.HandleFunc("POST /api/security/keygen", s.authed(s.keygen))
+	api.HandleFunc("GET /api/ssh/summary", s.authed(s.sshSummary))
+	api.HandleFunc("GET /api/ssh/stream", s.authed(s.sshStream))
 
 	sub, _ := fs.Sub(staticFS, "static")
 	files := http.FileServer(http.FS(sub))
@@ -133,7 +141,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct{ Username, Password string }
 	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
-	if body.Username != s.cfg.Username || !auth.CheckPassword(body.Password, s.cfg.PassHash) {
+	userOK := subtle.ConstantTimeCompare([]byte(body.Username), []byte(s.cfg.Username)) == 1
+	if !auth.CheckPassword(body.Password, s.cfg.PassHash) || !userOK {
 		s.limiter.Fail(ip)
 		time.Sleep(700 * time.Millisecond)
 		writeErr(w, 401, "wrong username or password")
@@ -157,7 +166,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	svc, _ := scan.Services()
 	ports, _ := scan.Ports()
-	sites := scan.Sites()
+	sites := scan.SiteCount()
 	active := 0
 	for _, x := range svc {
 		if x.Active == "active" {
@@ -172,7 +181,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{"system": sysinfo.Get(), "version": version.Version,
 		"services_total": len(svc), "services_active": active, "ports_total": len(ports), "ports_public": public,
-		"sites_total": len(sites), "docker": scan.DockerAvailable()})
+		"sites_total": sites, "docker": scan.DockerAvailable()})
 }
 
 func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
@@ -236,4 +245,86 @@ func (s *Server) changeCreds(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sessions.Clear()
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) keygen(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		User    string `json:"user"`
+		Comment string `json:"comment"`
+	}
+	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	if body.User == "" {
+		body.User = "root"
+	}
+	c := strings.Map(func(r rune) rune {
+		if r > 32 && r < 127 && r != '\'' && r != '"' {
+			return r
+		}
+		return -1
+	}, body.Comment)
+	if c == "" {
+		c = body.User + "@vps-man-" + time.Now().Format("20060102")
+	}
+	priv, pub, err := security.GenerateKey(body.User, c)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	actions.Log("Generated ed25519 key for "+body.User+" ("+c+")", nil)
+	writeJSON(w, map[string]string{"private_key": priv, "public_key": pub, "user": body.User})
+}
+
+func (s *Server) sshSummary(w http.ResponseWriter, r *http.Request) {
+	acc, fail, top := security.Summary()
+	writeJSON(w, map[string]any{"sessions": security.Sessions(), "accepted_24h": acc, "failed_24h": fail,
+		"top": top, "fail2ban": security.Fail2banStatus()})
+}
+
+// sshStream follows the SSH log as Server-Sent Events until the browser disconnects.
+func (s *Server) sshStream(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, 500, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	cmd := security.LogCommand(true, "")
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		fmt.Fprint(w, "event: error\ndata: cannot read the SSH log\n\n")
+		return
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	lines := make(chan string)
+	go func() {
+		sc := bufio.NewScanner(pipe)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			select {
+			case lines <- sc.Text():
+			case <-r.Context().Done():
+				return
+			}
+		}
+		close(lines)
+	}()
+	tick := time.NewTicker(25 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-tick.C:
+			fmt.Fprint(w, ": ping\n\n")
+			fl.Flush()
+		case ln, ok := <-lines:
+			if !ok {
+				return
+			}
+			b, _ := json.Marshal(security.ParseLine(ln))
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			fl.Flush()
+		}
+	}
 }

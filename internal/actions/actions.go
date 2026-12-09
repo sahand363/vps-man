@@ -26,6 +26,7 @@ type Request struct {
 	Root    string `json:"root,omitempty"` // site root (to pick the right block)
 	Files   bool   `json:"delete_files,omitempty"`
 	DropDB  bool   `json:"drop_db,omitempty"`
+	Value   string `json:"value,omitempty"` // extra parameter (new port, setting value, protocol…)
 }
 
 type Step struct {
@@ -82,6 +83,8 @@ func Plan(r Request) ([]Step, error) {
 		return planSite(r)
 	case "cleanup":
 		return planCleanup(r.Op)
+	case "security":
+		return planSecurity(r)
 	}
 	return nil, errors.New("unknown kind")
 }
@@ -102,8 +105,12 @@ func planService(r Request) ([]Step, error) {
 		frag := out("systemctl show -p FragmentPath --value " + q(name))
 		owner := ""
 		if frag != "" && have("dpkg") {
-			if o := out("dpkg -S " + q(frag) + " 2>/dev/null"); o != "" {
-				owner = strings.TrimSpace(strings.Split(o, ":")[0])
+			// merged /usr: systemd reports /usr/lib/... while dpkg may have recorded /lib/... (or the reverse)
+			for _, p := range []string{frag, strings.Replace(frag, "/usr/lib/", "/lib/", 1), strings.Replace(frag, "/lib/", "/usr/lib/", 1)} {
+				if o := out("dpkg -S " + q(p) + " 2>/dev/null"); o != "" {
+					owner = strings.TrimSpace(strings.Split(o, ":")[0])
+					break
+				}
 			}
 		} else if frag != "" && have("rpm") {
 			if o := out("rpm -qf --qf '%{NAME}' " + q(frag) + " 2>/dev/null"); o != "" && !strings.Contains(o, "not owned") {
@@ -120,13 +127,31 @@ func planService(r Request) ([]Step, error) {
 			steps = append(steps,
 				Step{"Delete unit file " + frag, "rm -f " + q(frag) + " && rm -rf " + q(frag+".d")},
 				Step{"Reload systemd", "systemctl daemon-reload && systemctl reset-failed"})
-			if exe := execStart(frag); exe != "" && !strings.HasPrefix(exe, "/usr/bin/") && !strings.HasPrefix(exe, "/bin/") && !strings.HasPrefix(exe, "/usr/sbin/") {
+			if exe := execStart(frag); exe != "" && userBinary(exe) {
 				steps = append(steps, Step{"Delete program binary " + exe + " (not owned by any package)", "rm -f " + q(exe)})
 			}
 		}
 		return steps, nil
 	}
 	return nil, errors.New("unknown op")
+}
+
+// userBinary is true only for hand-installed programs that no package owns.
+func userBinary(exe string) bool {
+	ok := false
+	for _, p := range []string{"/usr/local/bin/", "/usr/local/sbin/", "/opt/", "/root/", "/home/"} {
+		ok = ok || strings.HasPrefix(exe, p)
+	}
+	if !ok || exe == config.BinaryPath {
+		return false
+	}
+	if have("dpkg") && out("dpkg -S "+q(exe)+" 2>/dev/null") != "" {
+		return false
+	}
+	if have("rpm") && !strings.Contains(out("rpm -qf "+q(exe)+" 2>&1"), "not owned") {
+		return false
+	}
+	return true
 }
 
 func execStart(unit string) string {
@@ -213,6 +238,8 @@ func planSite(r Request) ([]Step, error) {
 		switch {
 		case site.Server == "nginx" && site.EnabledLink != "" && site.EnabledLink != "(disabled)" && site.EnabledLink != site.ConfigFile:
 			st = Step{"Disable " + name + " (remove sites-enabled link)", "rm -f " + q(site.EnabledLink)}
+		case site.Server == "nginx" && strings.HasSuffix(site.ConfigFile, ".disabled"):
+			return nil, errors.New("site is already disabled")
 		case site.Server == "nginx":
 			st = Step{"Disable " + name + " (rename config)", "mv " + q(site.ConfigFile) + " " + q(site.ConfigFile+".disabled")}
 		case site.Server == "apache" && have("a2dissite"):
@@ -222,6 +249,9 @@ func planSite(r Request) ([]Step, error) {
 		}
 		return []Step{st, {"Test config and reload " + site.Server, reload}}, nil
 	case "enable":
+		if site.Server == "nginx" && strings.HasSuffix(site.ConfigFile, ".conf.disabled") {
+			return []Step{{"Enable " + name, "mv " + q(site.ConfigFile) + " " + q(strings.TrimSuffix(site.ConfigFile, ".disabled"))}, {"Reload nginx", reload}}, nil
+		}
 		if site.Server == "nginx" && site.EnabledLink == "(disabled)" {
 			return []Step{{"Enable " + name, "ln -s " + q(site.ConfigFile) + " /etc/nginx/sites-enabled/"}, {"Reload nginx", reload}}, nil
 		}
@@ -294,7 +324,7 @@ func Execute(steps []Step) []Result {
 			o = o[len(o)-8000:]
 		}
 		res = append(res, Result{Step: s, OK: err == nil, Output: o})
-		logLine(s, err)
+		Log(s.Desc+"\t"+s.Cmd, err)
 		if err != nil {
 			break
 		}
@@ -302,7 +332,8 @@ func Execute(steps []Step) []Result {
 	return res
 }
 
-func logLine(s Step, err error) {
+// Log appends one line to /etc/vps-man/actions.log.
+func Log(what string, err error) {
 	os.MkdirAll(config.Dir, 0o700)
 	f, e := os.OpenFile(filepath.Join(config.Dir, "actions.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if e != nil {
@@ -313,5 +344,5 @@ func logLine(s Step, err error) {
 	if err != nil {
 		st = "FAIL: " + err.Error()
 	}
-	fmt.Fprintf(f, "%s\t%s\t%s\t%s\n", time.Now().Format(time.RFC3339), st, s.Desc, s.Cmd)
+	fmt.Fprintf(f, "%s\t%s\t%s\n", time.Now().Format(time.RFC3339), st, what)
 }

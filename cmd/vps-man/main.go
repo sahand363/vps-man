@@ -11,6 +11,7 @@ import (
 	"github.com/sahand363/vps-man/internal/auth"
 	"github.com/sahand363/vps-man/internal/config"
 	"github.com/sahand363/vps-man/internal/menu"
+	"github.com/sahand363/vps-man/internal/security"
 	"github.com/sahand363/vps-man/internal/sysinfo"
 	"github.com/sahand363/vps-man/internal/version"
 	"github.com/sahand363/vps-man/internal/web"
@@ -44,6 +45,15 @@ func main() {
 		}
 	case "uninstall":
 		menu.Uninstall()
+	case "sshset": // internal helper used by security actions: vps-man sshset Key value...
+		allowed := map[string]bool{"Port": true, "PermitRootLogin": true, "PasswordAuthentication": true,
+			"KbdInteractiveAuthentication": true, "MaxAuthTries": true, "LoginGraceTime": true, "X11Forwarding": true}
+		if len(os.Args) < 4 || !allowed[os.Args[2]] {
+			log.Fatal("usage: vps-man sshset <Key> <value>...")
+		}
+		if err := security.SetSSH(os.Args[2], os.Args[3:]...); err != nil {
+			log.Fatal(err)
+		}
 	case "version", "-v", "--version":
 		fmt.Println("vps-man", version.Version)
 	default:

@@ -2,19 +2,24 @@ package menu
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sahand363/vps-man/internal/actions"
 	"github.com/sahand363/vps-man/internal/auth"
 	"github.com/sahand363/vps-man/internal/config"
+	"github.com/sahand363/vps-man/internal/security"
 	"github.com/sahand363/vps-man/internal/sysinfo"
 	"github.com/sahand363/vps-man/internal/version"
 )
@@ -38,9 +43,15 @@ func ask(prompt string) string {
 	return strings.TrimSpace(s)
 }
 
+func stty(arg string) {
+	c := exec.Command("stty", arg)
+	c.Stdin = os.Stdin // stty acts on its stdin; without this the password was echoed
+	c.Run()
+}
+
 func askSecret(prompt string) string {
-	exec.Command("stty", "-echo").Run()
-	defer func() { exec.Command("stty", "echo").Run(); fmt.Println() }()
+	stty("-echo")
+	defer func() { stty("echo"); fmt.Println() }()
 	return ask(prompt)
 }
 
@@ -99,6 +110,12 @@ func Run() {
 			"Restart panel",
 			"View panel logs",
 			"Update VPS-Man",
+			"Security status",
+			"Change SSH port",
+			"Firewall on / off",
+			"Brute-force protection (fail2ban)",
+			"BBR on / off",
+			"Live SSH log",
 			"Uninstall VPS-Man",
 		}
 		for i, it := range items {
@@ -120,7 +137,16 @@ func Run() {
 				fmt.Println(red + "Invalid port" + reset)
 				break
 			}
+			old := c.Port
 			c.Port = p
+			if fw := security.FirewallStatus(); fw.Active {
+				if fw.Tool == "ufw" {
+					sh(fmt.Sprintf("ufw allow %d/tcp", p))
+				} else {
+					sh(fmt.Sprintf("firewall-cmd --permanent --add-port=%d/tcp && firewall-cmd --reload", p))
+				}
+				fmt.Printf("%sOpened %d/tcp in %s (old port %d left as is)%s\n", green, p, fw.Tool, old, reset)
+			}
 			saveRestart(c)
 			url = PanelURL(c)
 		case "4":
@@ -137,6 +163,35 @@ func Run() {
 				fmt.Println(red+"Update failed: "+reset, err)
 			}
 		case "8":
+			securityStatus(c)
+		case "9":
+			changeSSHPort()
+		case "10":
+			if security.FirewallStatus().Active {
+				runPlan(actions.Request{Kind: "security", Op: "firewall-off", Target: "fw"})
+			} else {
+				runPlan(actions.Request{Kind: "security", Op: "firewall-on", Target: "fw"})
+			}
+		case "11":
+			f := security.Fail2banStatus()
+			if f.Active && strings.ToLower(ask("fail2ban is on. Turn it off? [y/N]: ")) == "y" {
+				runPlan(actions.Request{Kind: "security", Op: "f2b-off", Target: "f2b"})
+				break
+			}
+			tries := askDef("Failed logins before ban", strconv.Itoa(f.MaxRetry))
+			ban := askDef("Ban time in minutes", strconv.Itoa(f.BanMin))
+			find := askDef("Counting window in minutes", strconv.Itoa(f.FindMin))
+			runPlan(actions.Request{Kind: "security", Op: "f2b-on", Target: "f2b", Value: tries + ":" + ban + ":" + find})
+		case "12":
+			if _, on := security.BBR(); on {
+				runPlan(actions.Request{Kind: "security", Op: "bbr-off", Target: "bbr"})
+			} else {
+				runPlan(actions.Request{Kind: "security", Op: "bbr-on", Target: "bbr"})
+			}
+		case "13":
+			fmt.Println(dim + "Following the SSH log. Press Ctrl+C to go back." + reset)
+			liveLog()
+		case "14":
 			if strings.ToLower(ask("Type 'uninstall' to remove VPS-Man completely: ")) == "uninstall" {
 				Uninstall()
 				return
@@ -211,10 +266,13 @@ func Update() error {
 		return nil
 	}
 	want := "vps-man-linux-" + runtime.GOARCH
-	var url string
+	var url, sumsURL string
 	for _, a := range rel.Assets {
 		if a.Name == want {
 			url = a.URL
+		}
+		if a.Name == "SHA256SUMS" {
+			sumsURL = a.URL
 		}
 	}
 	if url == "" {
@@ -234,11 +292,33 @@ func Update() error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, r2.Body); err != nil {
+	hs := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(f, hs), r2.Body); err != nil {
 		f.Close()
 		return err
 	}
 	f.Close()
+	if sumsURL != "" {
+		r3, err := client.Get(sumsURL)
+		if err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		sums, _ := io.ReadAll(io.LimitReader(r3.Body, 1<<16))
+		r3.Body.Close()
+		got, okSum := hex.EncodeToString(hs.Sum(nil)), false
+		for _, ln := range strings.Split(string(sums), "\n") {
+			fl := strings.Fields(ln)
+			if len(fl) == 2 && strings.TrimPrefix(fl[1], "*") == want {
+				okSum = fl[0] == got
+			}
+		}
+		if !okSum {
+			os.Remove(tmp)
+			return fmt.Errorf("checksum mismatch: download was corrupted or tampered with")
+		}
+		fmt.Println(green + "✓ Checksum verified" + reset)
+	}
 	if out, err := exec.Command(tmp, "version").Output(); err != nil || !strings.Contains(string(out), "vps-man") {
 		os.Remove(tmp)
 		return fmt.Errorf("downloaded binary does not run")
@@ -262,4 +342,102 @@ func Uninstall() {
 	os.RemoveAll(config.Dir)
 	os.Remove(config.BinaryPath)
 	fmt.Println(green + "VPS-Man has been removed." + reset)
+}
+
+func askDef(prompt, def string) string {
+	v := ask(prompt + " [" + def + "]: ")
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+// runPlan shows the exact commands, asks for confirmation, then runs them.
+func runPlan(req actions.Request) bool {
+	steps, err := actions.Plan(req)
+	if err != nil {
+		fmt.Println(red+"✗ "+reset, err)
+		return false
+	}
+	fmt.Println()
+	for i, s := range steps {
+		fmt.Printf("  %s%d.%s %s\n     %s$ %s%s\n", yellow, i+1, reset, s.Desc, dim, s.Cmd, reset)
+	}
+	if strings.ToLower(ask("Run these steps? [y/N]: ")) != "y" {
+		return false
+	}
+	ok := true
+	for _, r := range actions.Execute(steps) {
+		if r.OK {
+			fmt.Println(green + "  ✓ " + reset + r.Step.Desc)
+		} else {
+			ok = false
+			fmt.Println(red + "  ✗ " + reset + r.Step.Desc + "\n" + r.Output)
+		}
+	}
+	return ok
+}
+
+func securityStatus(c *config.Config) {
+	s := security.GetStatus(c.Port)
+	fmt.Printf("\n  %sSecurity score: %d%%%s\n\n", bold, s.Score, reset)
+	for _, ch := range s.Checks {
+		ic := map[string]string{"ok": green + "✓", "warn": yellow + "!", "bad": red + "✗"}[ch.Level]
+		fmt.Printf("  %s%s %-40s %s%s%s\n", ic, reset, ch.Title, dim, ch.Detail, reset)
+	}
+	for _, r := range s.Risks {
+		if r.Severity == "high" {
+			fmt.Printf("  %s⚠ %d/%s %s (%s) is open to the internet%s\n", red, r.Port, r.Proto, r.Service, r.Program, reset)
+		}
+	}
+	fmt.Println(dim + "\n  Fix everything from the panel's Security tab." + reset)
+}
+
+func changeSSHPort() {
+	cur := security.SSHPorts()
+	fmt.Printf("  SSH now listens on: %s%v%s\n", cyan, cur, reset)
+	if len(cur) > 1 {
+		keep := ask("Several ports are open. Port to KEEP (others close), or Enter to add a new one: ")
+		if keep != "" {
+			runPlan(actions.Request{Kind: "security", Op: "ssh-port-only", Target: "ssh", Value: keep})
+			return
+		}
+	}
+	p := ask("New SSH port (1024-65535 recommended): ")
+	if p == "" {
+		return
+	}
+	if runPlan(actions.Request{Kind: "security", Op: "ssh-port-add", Target: "ssh", Value: p}) {
+		fmt.Printf("\n  %sNow open a NEW terminal and log in with port %s.%s\n  When it works, come back here (option 9) and keep only port %s.\n", yellow, p, reset, p)
+	}
+}
+
+func liveLog() {
+	cmd := security.LogCommand(true, "")
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		fmt.Println(red + "Cannot read the SSH log" + reset)
+		return
+	}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
+	go func() { <-sig; cmd.Process.Kill() }()
+	sc := bufio.NewScanner(pipe)
+	for sc.Scan() {
+		e := security.ParseLine(sc.Text())
+		col := dim
+		switch e.Kind {
+		case "accepted":
+			col = green
+		case "failed", "invalid":
+			col = red
+		}
+		if e.Kind == "other" || e.Kind == "closed" {
+			fmt.Println(dim + sc.Text() + reset)
+			continue
+		}
+		fmt.Printf("%s%-9s%s %s  user=%s  ip=%s %s\n", col, e.Kind, reset, e.Time, e.User, e.IP, e.How)
+	}
+	cmd.Wait()
 }

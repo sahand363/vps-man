@@ -63,7 +63,13 @@ func (s *Sessions) New(ttl time.Duration) string {
 	rand.Read(b)
 	tok := base64.RawURLEncoding.EncodeToString(b)
 	s.mu.Lock()
-	s.m[tok] = time.Now().Add(ttl)
+	now := time.Now()
+	for k, exp := range s.m {
+		if now.After(exp) {
+			delete(s.m, k)
+		}
+	}
+	s.m[tok] = now.Add(ttl)
 	s.mu.Unlock()
 	return tok
 }
@@ -109,6 +115,9 @@ func (l *Limiter) Blocked(ip string) bool {
 
 func (l *Limiter) Fail(ip string) {
 	l.mu.Lock()
+	if len(l.fail) > 10000 {
+		l.fail = map[string][]time.Time{}
+	}
 	l.fail[ip] = append(l.fail[ip], time.Now())
 	l.mu.Unlock()
 }

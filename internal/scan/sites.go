@@ -42,6 +42,9 @@ var (
 	rePortInURL  = regexp.MustCompile(`:(\d+)`)
 )
 
+// SiteCount counts virtual hosts without fingerprinting them (cheap, for the overview).
+func SiteCount() int { return len(nginxSites()) + len(apacheSites()) + len(caddySites()) }
+
 func Sites() []Site {
 	var res []Site
 	res = append(res, nginxSites()...)
@@ -107,7 +110,7 @@ func first(re *regexp.Regexp, s string) string {
 
 func nginxSites() []Site {
 	var files []string
-	for _, g := range []string{"/etc/nginx/sites-available/*", "/etc/nginx/conf.d/*.conf", "/etc/nginx/sites-enabled/*"} {
+	for _, g := range []string{"/etc/nginx/sites-available/*", "/etc/nginx/conf.d/*.conf", "/etc/nginx/conf.d/*.conf.disabled", "/etc/nginx/sites-enabled/*"} {
 		m, _ := filepath.Glob(g)
 		files = append(files, m...)
 	}
@@ -126,7 +129,7 @@ func nginxSites() []Site {
 		}
 		src := stripComments(string(b))
 		link := enabled[real]
-		if strings.HasPrefix(real, "/etc/nginx/sites-available/") && link == "" {
+		if (strings.HasPrefix(real, "/etc/nginx/sites-available/") && link == "") || strings.HasSuffix(real, ".disabled") {
 			link = "(disabled)"
 		}
 		for _, blk := range splitBlocks(src, "server") {

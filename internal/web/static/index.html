@@ -75,6 +75,17 @@ tr:hover td{background:#ffffff05}
 .opt input{width:auto}
 #toast{position:fixed;bottom:20px;right:20px;padding:12px 16px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);box-shadow:0 10px 30px #0008;z-index:10}
 .spin{width:22px;height:22px;border:3px solid #ffffff22;border-top-color:var(--acc);border-radius:50%;animation:s 1s linear infinite;margin:40px auto}
+.sec h3{margin:22px 0 10px}
+.chk{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #1b2133}
+.chk:last-child{border:0}.chk .t{flex:1}.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.score{font-size:44px;font-weight:800}
+.inl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}.inl input,.inl select{width:auto;min-width:90px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+pre.box{background:#0d1120;border:1px solid var(--line);border-radius:10px;padding:10px;white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto}
+#feed{max-height:calc(100vh - 380px);min-height:200px;overflow:auto;padding:0}
+#feed div{padding:5px 10px;border-bottom:1px solid #1b2133;font-size:12px}
+.k-accepted{color:var(--ok)}.k-failed,.k-invalid{color:var(--bad)}.k-closed,.k-other{color:var(--mute)}
 @keyframes s{to{transform:rotate(360deg)}}
 @media(max-width:800px){#app{grid-template-columns:1fr}aside{position:static;height:auto}aside .foot{position:static;margin-top:10px}main{padding:16px}}
 </style>
@@ -112,7 +123,7 @@ tr:hover td{background:#ffffff05}
 const API = location.pathname.replace(/\/$/,'') + '/api';
 const TABS = [
   ['overview','◎','Overview'],['services','⚙','Services'],['packages','▦','Packages'],
-  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
+  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['security','⛨','Security'],['ssh','◉','SSH live'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
 let cur = 'overview', data = {}, filter = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -145,10 +156,10 @@ async function boot(){
     go(location.hash.slice(1) || 'overview');
   }catch(e){ if(e.message!=='unauthorized') toast(e.message,true); }
 }
-function go(k){ cur=k; location.hash=k; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('title').textContent = TABS.find(t=>t[0]===k)[2]; $('q').value=''; $('q').classList.toggle('hidden',['overview','cleanup','settings'].includes(k)); load(k); }
+function go(k){ cur=k; location.hash=k; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('title').textContent = TABS.find(t=>t[0]===k)[2]; $('q').value=''; $('q').classList.toggle('hidden',['overview','cleanup','settings','security','ssh'].includes(k)); if(k!=='ssh') stopFeed(); load(k); }
 async function load(k, force){
   if(['cleanup','settings'].includes(k)){ render(); return; }
-  if(!data[k] || force){ $('view').innerHTML='<div class="spin"></div>'; try{ data[k] = await api('/'+k); }catch(e){ $('view').innerHTML=`<div class="card err">${esc(e.message)}</div>`; return; } }
+  if(!data[k] || force){ $('view').innerHTML='<div class="spin"></div>'; try{ data[k] = await api('/'+({ssh:'ssh/summary'}[k]||k)); }catch(e){ $('view').innerHTML=`<div class="card err">${esc(e.message)}</div>`; return; } }
   if(cur===k) render();
 }
 const match = o => { const q=$('q').value.toLowerCase(); return !q || JSON.stringify(o).toLowerCase().includes(q); };
@@ -156,7 +167,7 @@ function chips(k, opts){ const f=filter[k]||opts[0][0]; return `<div class="chip
 
 function render(){
   reg.length=0; const v=$('view'), d=data[cur];
-  ({overview, services, packages, docker, ports, sites, cleanup, settings})[cur](v,d);
+  ({overview, services, packages, docker, ports, sites, security, ssh, cleanup, settings})[cur](v,d);
 }
 
 function overview(v,d){
@@ -176,6 +187,7 @@ function overview(v,d){
 const stateB = a => a==='active'?'<span class="b ok">active</span>':a==='failed'?'<span class="b bad">failed</span>':`<span class="b">${esc(a)}</span>`;
 const prot = p => p?'<span class="b warn" title="Protected: removing it could lock you out">protected</span>':'';
 const reg=[]; const R=o=>(reg.push(o), reg.length-1);
+const sec=(op,label,cls='',target='-',value='')=>act('security',op,target,label,cls,{value});
 function act(kind, op, target, label, cls='', extra={}){ return `<button class="btn sm ${cls}" onclick="confirmAct(reg[${R({kind,op,target,...extra})}])">${esc(label)}</button>`; }
 
 function services(v,d){
@@ -227,6 +239,94 @@ function sites(v,d){
     <td><span class="b">${esc(s.server)}</span><div class="mono mute trunc" title="${esc(s.config_file)}">${esc(s.config_file)}</div></td>
     <td><div class="acts">${dis?act('site','enable',s.config_file,'Enable','',{root:s.root||''}):act('site','disable',s.config_file,'Disable','',{root:s.root||''})}
     <button class="btn sm danger" onclick="siteRemove(reg[${R(s)}])">Remove</button></div></td></tr>`}).join('')}</table></div>`;
+}
+
+
+function askVal(title, html, onok){
+  $('mbody').innerHTML=`<h3 style="margin-top:0">${title}</h3>${html}<div class="row"><button class="btn" onclick="closeM()">Cancel</button><button class="btn primary" id="okb">Continue</button></div>`;
+  $('modal').classList.remove('hidden'); $('okb').onclick=onok;
+}
+const secReq=(op,target='-',value='')=>({kind:'security',op,target,value});
+function portDlg(){ askVal('Add a new SSH port','<div class="mute">The current port stays open. Log in with the new one in a new terminal, then close the old one here.</div><label>New port</label><input id="np1" type="number" min="1024" max="65535" value="'+(20000+Math.floor(Math.random()*40000))+'">', ()=>confirmAct(secReq('ssh-port-add','ssh',$('np1').value))); }
+function f2bDlg(f){ askVal('Brute-force protection', `<div class="mute">After too many wrong passwords, the IP is blocked on every port.</div><label>Wrong logins before ban</label><input id="f1" type="number" value="${f.max_retry||5}"><label>Within (minutes)</label><input id="f3" type="number" value="${f.find_min||10}"><label>Ban for (minutes, 525600 = a year)</label><input id="f2" type="number" value="${f.ban_min||60}">`, ()=>confirmAct(secReq('f2b-on','f2b',$('f1').value+':'+$('f2').value+':'+$('f3').value))); }
+function keyDlg(users){ askVal('Create a login key', `<div class="mute">A new ed25519 key is made on the server, its public half is installed, and the private key downloads to you once. It is not kept on the server.</div><label>For user</label><select id="ku">${users.map(u=>`<option>${esc(u)}</option>`).join('')}</select><label>Name (optional)</label><input id="kc" placeholder="my-laptop">`, async()=>{
+  try{ const r=await api('/security/keygen',{user:$('ku').value,comment:$('kc').value});
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([r.private_key],{type:'application/octet-stream'})); a.download='vps-'+r.user+'-ed25519'; a.click();
+    $('mbody').innerHTML=`<h3 style="margin-top:0">Key created</h3><p>The private key downloaded as <b class="mono">vps-${esc(r.user)}-ed25519</b>. Keep it safe; it can't be downloaded again.</p>
+    <div class="mute">Log in with it:</div><pre class="box">ssh -i vps-${esc(r.user)}-ed25519 -p ${data.security?data.security.ssh_ports[0]:22} ${esc(r.user)}@${location.hostname}</pre>
+    <div class="mute">PuTTY: open the file in PuTTYgen → Save private key (.ppk). Windows 10/11 can use the ssh command above directly.</div>
+    <div class="mute" style="margin-top:8px">Public key:</div><pre class="box">${esc(r.public_key)}</pre><div class="row"><button class="btn primary" onclick="data={};closeM()">Done</button></div>`;
+  }catch(e){ toast(e.message,true); }
+}); }
+const FIX={ 'ssh-port':()=>portDlg(), keys:()=>keyDlg(data.security.users), password:()=>confirmAct(secReq('ssh-set','PasswordAuthentication','no')),
+  root:()=>confirmAct(secReq('ssh-set','PermitRootLogin','prohibit-password')), maxauth:()=>confirmAct(secReq('ssh-set','MaxAuthTries','3')),
+  fail2ban:()=>f2bDlg(data.security.fail2ban), firewall:()=>confirmAct(secReq('firewall-on','fw')), ports:()=>document.getElementById('audit').scrollIntoView({behavior:'smooth'}),
+  updates:()=>confirmAct(secReq('auto-updates-on','upd')), bbr:()=>confirmAct(secReq('bbr-on','bbr')) };
+const sel=(id,opts,cur)=>`<select id="${id}">${opts.map(o=>`<option ${o===cur?'selected':''}>${o}</option>`).join('')}</select>`;
+
+function security(v,s){
+  const lv=s.score>=80?'ok':s.score>=50?'warn':'bad', fw=s.firewall, f=s.fail2ban;
+  v.innerHTML=`<div class="sec"><div class="two">
+  <div class="card"><div class="k mute">SECURITY SCORE</div><div class="score" style="color:var(--${lv})">${s.score}%</div><div class="bar"><i style="width:${s.score}%"></i></div>
+   <div style="margin-top:12px">${s.checks.map(c=>`<div class="chk"><span class="dot ${c.level}"></span><div class="t">${esc(c.title)}<div class="mute" style="font-size:12px">${esc(c.detail)}</div></div>${c.level!=='ok'?`<button class="btn sm primary" onclick="FIX['${c.id}']()">Fix</button>`:''}</div>`).join('')}</div></div>
+  <div class="card"><h3 style="margin-top:0">SSH</h3>
+   <div>Listening on ${s.ssh_ports.map(p=>`<span class="b acc mono">${p}</span>`).join('')} ${s.socket_activated?'<span class="b">socket-activated</span>':''}</div>
+   <div class="inl"><button class="btn sm" onclick="portDlg()">＋ Add a port</button>${s.ssh_ports.length>1?s.ssh_ports.map(p=>act('security','ssh-port-only','ssh','Keep only '+p,'',{value:String(p)})).join(''):''}</div>
+   ${s.ssh_ports.length>1?'<div class="mute" style="font-size:12px">Several ports are open. After you log in with the new one, keep only that.</div>':''}
+   <div class="inl"><span style="width:170px">Root login</span>${sel('s_root',['yes','prohibit-password','no'],s.root_login)}<button class="btn sm" onclick="confirmAct(secReq('ssh-set','PermitRootLogin',$('s_root').value))">Apply</button></div>
+   <div class="inl"><span style="width:170px">Password login</span>${sel('s_pw',['yes','no'],s.password_auth)}<button class="btn sm" onclick="confirmAct(secReq('ssh-set','PasswordAuthentication',$('s_pw').value))">Apply</button></div>
+   <div class="inl"><span style="width:170px">Tries per connection</span><input id="s_mat" type="number" min="1" max="10" value="${esc(s.max_auth_tries)}" style="width:80px"><button class="btn sm" onclick="confirmAct(secReq('ssh-set','MaxAuthTries',$('s_mat').value))">Apply</button></div>
+   <div class="inl"><span style="width:170px">Login time limit (s)</span><input id="s_lg" type="number" min="10" max="600" value="${esc(s.login_grace)}" style="width:80px"><button class="btn sm" onclick="confirmAct(secReq('ssh-set','LoginGraceTime',$('s_lg').value))">Apply</button></div>
+   <div class="inl"><span style="width:170px">X11 forwarding</span>${sel('s_x',['yes','no'],s.x11)}<button class="btn sm" onclick="confirmAct(secReq('ssh-set','X11Forwarding',$('s_x').value))">Apply</button></div>
+  </div></div>
+
+  <h3>Login keys</h3><div class="card"><div class="inl" style="margin-top:0"><button class="btn primary sm" onclick="keyDlg(data.security.users)">＋ Create a login key</button></div>
+   ${s.keys&&s.keys.length?`<table><tr><th>User</th><th>Type</th><th>Name</th><th>Fingerprint</th><th></th></tr>${s.keys.map(k=>`<tr><td>${esc(k.user)}</td><td class="mono">${esc(k.type)}</td><td>${esc(k.comment)}</td><td class="mono mute">${esc(k.fingerprint)}</td><td>${act('security','key-remove',k.user+':'+k.line,'Remove','danger')}</td></tr>`).join('')}</table>`:'<div class="mute">No keys installed yet.</div>'}</div>
+
+  <div class="two" style="margin-top:14px">
+  <div class="card"><h3 style="margin-top:0">Firewall ${fw.active?'<span class="b ok">on</span>':'<span class="b bad">off</span>'} <span class="mute" style="font-size:13px">${esc(fw.tool||'not installed')}</span></h3>
+   ${fw.active?sec('firewall-off','Turn off','danger'):sec('firewall-on','Turn on','primary')}
+   <div class="mute" style="font-size:12px;margin-top:6px">Your SSH and panel ports are always allowed before the firewall turns on.</div>
+   ${fw.active?`<div class="inl"><input id="fp" type="number" placeholder="port" style="width:100px">${sel('fpr',['tcp','udp'],'tcp')}<button class="btn sm" onclick="confirmAct(secReq('fw-allow',$('fp').value,$('fpr').value))">Allow</button><button class="btn sm danger" onclick="confirmAct(secReq('fw-deny',$('fp').value,$('fpr').value))">Block</button></div>
+   ${fw.tool==='ufw'?`<div class="inl"><input id="frn" type="number" placeholder="rule #" style="width:100px"><button class="btn sm danger" onclick="confirmAct(secReq('fw-delete',$('frn').value))">Delete rule</button></div>`:''}
+   <pre class="box">${esc(fw.rules)}</pre>`:''}</div>
+  <div class="card"><h3 style="margin-top:0">Brute-force protection ${f.active?'<span class="b ok">on</span>':'<span class="b bad">off</span>'}</h3>
+   ${f.active?`<div>${f.max_retry} wrong logins in ${f.find_min} min → banned ${f.ban_min} min on every port</div>`:'<div class="mute">Uses fail2ban to block IPs that keep guessing passwords.</div>'}
+   <div class="inl"><button class="btn sm ${f.active?'':'primary'}" onclick="f2bDlg(data.security.fail2ban)">${f.active?'Change settings':'Turn on'}</button>${f.active?sec('f2b-off','Turn off','danger'):''}</div>
+   ${f.active?`<div class="inl"><input id="bip" placeholder="IP to ban"><button class="btn sm danger" onclick="confirmAct(secReq('ban',$('bip').value))">Ban</button></div>
+   <div class="mute" style="margin-top:8px">Banned now (${(f.banned||[]).length})</div><div>${(f.banned||[]).map(ip=>`<span class="b bad mono">${esc(ip)}</span> ${act('security','unban',ip,'Unban')}`).join(' ')||'<span class="mute">none</span>'}</div>`:''}</div>
+  <div class="card"><h3 style="margin-top:0">Network & updates</h3>
+   <div class="chk"><div class="t">TCP BBR<div class="mute" style="font-size:12px">now: ${esc(s.congestion)}</div></div>${s.bbr?sec('bbr-off','Turn off'):sec('bbr-on','Turn on','primary')}</div>
+   <div class="chk"><div class="t">Automatic security updates</div>${s.auto_updates?'<span class="b ok">on</span>':sec('auto-updates-on','Turn on','primary')}</div></div>
+  </div>
+
+  <h3 id="audit">Port security check</h3><div class="card tbl">${(s.risks||[]).length?`<table><tr><th>Port</th><th>Program</th><th>Risk</th><th>Advice</th><th></th></tr>${s.risks.map(r=>`<tr>
+   <td class="mono"><b>${r.port}</b>/${r.proto}</td><td>${esc(r.program||'?')}${r.container?` <span class="b acc">🐳 ${esc(r.container)}</span>`:''}${r.service?`<div class="mute">${esc(r.service)}</div>`:''}</td>
+   <td>${r.severity==='high'?'<span class="b bad">high</span>':r.severity==='ok'?'<span class="b ok">blocked</span>':'<span class="b">open</span>'}</td><td class="mute">${esc(r.advice)}</td>
+   <td>${fw.active&&r.severity!=='ok'?act('security','fw-deny',String(r.port),'Block','danger',{value:r.proto}):''}</td></tr>`).join('')}</table>`:'<div class="mute" style="padding:14px">Only SSH, the panel and web ports face the internet. 👍</div>'}</div>
+  </div>`;
+}
+
+let es=null;
+function stopFeed(){ if(es){ es.close(); es=null; } }
+function ssh(v,d){
+  v.innerHTML=`<div class="grid">
+   <div class="card stat"><div class="k">Logins (24h)</div><div class="v" style="color:var(--ok)">${d.accepted_24h}</div></div>
+   <div class="card stat"><div class="k">Failed attempts (24h)</div><div class="v" style="color:var(--bad)">${d.failed_24h}</div></div>
+   <div class="card stat"><div class="k">Open sessions</div><div class="v">${(d.sessions||[]).length}</div></div>
+   <div class="card stat"><div class="k">Banned IPs</div><div class="v">${d.fail2ban.active?(d.fail2ban.banned||[]).length:'–'}</div><div class="s">${d.fail2ban.active?'fail2ban on':'fail2ban off'}</div></div></div>
+  <div class="two" style="margin-top:14px">
+   <div class="card"><h3 style="margin-top:0">Who is connected</h3>${(d.sessions||[]).map(x=>`<div class="chk"><div class="t"><b>${esc(x.user)}</b> <span class="mono mute">${esc(x.tty)}</span><div class="mute" style="font-size:12px">${esc(x.from||'local')} · since ${esc(x.since)}</div></div>${/^pts\/\d+$/.test(x.tty)?act('security','session-kill',x.tty.split('/')[1],'Disconnect','danger'):''}</div>`).join('')||'<div class="mute">Nobody</div>'}</div>
+   <div class="card"><h3 style="margin-top:0">Top attackers (24h)</h3>${(d.top||[]).map(a=>`<div class="chk"><div class="t"><span class="mono">${esc(a.ip)}</span> <span class="b bad">${a.count}</span><div class="mute trunc" style="font-size:12px">tried: ${esc(a.users)}</div></div>${d.fail2ban.active?act('security','ban',a.ip,'Ban','danger'):''}</div>`).join('')||'<div class="mute">No failed logins 👍</div>'}</div></div>
+  <h3>Live <span class="b ok" id="livedot">● connecting</span></h3><div class="card" id="feed"></div>`;
+  stopFeed(); es=new EventSource(API+'/ssh/stream');
+  es.onopen=()=>{ $('livedot').textContent='● live'; };
+  es.onerror=()=>{ const l=$('livedot'); if(l){ l.textContent='● reconnecting'; l.className='b warn'; } };
+  es.onmessage=m=>{ const e=JSON.parse(m.data), f=$('feed'); if(!f) return;
+    const row=document.createElement('div'); row.className='k-'+e.kind;
+    row.innerHTML = e.kind==='other'||e.kind==='closed' ? `<span class="mono">${esc(e.raw)}</span>` :
+      `<b>${esc(e.kind)}</b> <span class="mute">${esc(e.time)}</span> · user <b>${esc(e.user)}</b> · <span class="mono">${esc(e.ip)}</span> ${esc(e.how||'')}`;
+    f.prepend(row); while(f.children.length>400) f.lastChild.remove(); };
 }
 
 function cleanup(v){

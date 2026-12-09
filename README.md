@@ -7,6 +7,8 @@ A single-binary panel that shows **everything running on your VPS** and lets you
 - **Docker**: containers and images.
 - **Ports**: every listening TCP and bound UDP socket, with the process, user, systemd unit and Docker container behind it. Ports held by more than one program (SO_REUSEPORT, forked workers, different IPs, TCP+UDP) are flagged **shared**.
 - **Sites**: nginx, Apache and Caddy virtual hosts with type detection (WordPress + version + DB, Laravel, Joomla, Drupal, PHP, Node / Next.js, static, reverse proxy) and stack (PHP-FPM version, MySQL, the process behind `proxy_pass`). Disable, enable, or remove with an automatic backup in `/var/backups/vps-man`.
+- **Security**: a security score with one-click fixes. Change the SSH port safely (the old port stays open until you log in on the new one), turn password and root login off, limit tries per connection, create an ed25519 login key (private key downloads once and is never kept), firewall on/off with allow/block/delete rules (ufw or firewalld; SSH and panel ports are always kept open), brute-force protection with fail2ban (tries, window, ban time, ban/unban IPs), TCP BBR, automatic security updates, and a port check that flags databases, Redis, Docker API and other risky services open to the internet. Lock-out guards refuse changes that would cut you off (e.g. password login off with no key installed).
+- **SSH live**: who is connected (with disconnect), logins and failed attempts in the last 24 hours, top attacking IPs (with ban), and a live feed of the SSH log.
 - **Cleanup**: apt autoremove/clean, journald vacuum, docker prune, old /tmp files.
 - **Every action shows its exact commands first** (dry-run) and is logged to `/etc/vps-man/actions.log`. Critical packages and services (ssh, systemd, kernel, apt, network…) are protected.
 
@@ -23,10 +25,13 @@ It asks for a username, password, port (random by default) and optional domain, 
 Run `vps-man` as root any time. The top shows the version, status and panel address.
 
 ```
-1) Show panel address        5) Restart panel
-2) Change username/password  6) View panel logs
-3) Change panel port         7) Update VPS-Man
-4) Regenerate secret path    8) Uninstall VPS-Man
+ 1) Show panel address          8) Security status
+ 2) Change username/password    9) Change SSH port
+ 3) Change panel port          10) Firewall on / off
+ 4) Regenerate secret path     11) Brute-force protection (fail2ban)
+ 5) Restart panel              12) BBR on / off
+ 6) View panel logs            13) Live SSH log
+ 7) Update VPS-Man             14) Uninstall VPS-Man
 ```
 
 Other commands: `vps-man url`, `vps-man update`, `vps-man uninstall`, `vps-man version`.
@@ -36,6 +41,7 @@ Other commands: `vps-man url`, `vps-man update`, `vps-man uninstall`, `vps-man v
 - HTTPS only (self-signed certificate generated at install); the panel lives under a random secret path and everything else returns 404.
 - Passwords hashed with PBKDF2-SHA256 (310k iterations); 5 failed logins lock that IP for 15 minutes.
 - HttpOnly + Secure + SameSite=Strict session cookie, CSRF header check, strict security headers.
+- `vps-man update` verifies the download against the release's SHA256SUMS.
 - The browser never sends commands: the server rebuilds the plan from the request and runs only what it generated.
 
 ## Develop
