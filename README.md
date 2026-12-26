@@ -11,6 +11,7 @@ A single-binary panel that shows **everything running on your VPS** and lets you
 - **SSL**: free Let's Encrypt certificates for nginx/Apache sites in one click (certbot installed if missing, ports 80/443 opened, optional http→https redirect), DNS check before issuing, expiry countdown for every certificate on the server, renew / test renewal / auto-renew, force HTTPS, delete unused certificates, and a real certificate for the panel itself on your own domain (auto-restarts after renewal).
 - **Banned IPs**: IPs you ban (by hand or from the attackers list) are blocked in the firewall permanently and kept in a list with a note and date, so a wrong ban is one click to undo. fail2ban auto-bans are listed separately.
 - **SSH live**: who is connected (with disconnect), logins and failed attempts in the last 24 hours, top attacking IPs (with ban), and a live feed of the SSH log.
+- **Live speed**: press Start to see the server's real download and upload speed every second (per interface, 60 s graph, peaks and totals), plus every program using the internet with its speed and totals, Docker containers included. Sort by speed now, download or upload speed, most downloaded or most uploaded. Measures only while you watch.
 - **Cleanup**: apt autoremove/clean, journald vacuum, docker prune, old /tmp files.
 - **Every action shows its exact commands first** (dry-run) and is logged to `/etc/vps-man/actions.log`. Critical packages and services (ssh, systemd, kernel, apt, network…) are protected.
 
@@ -34,7 +35,8 @@ Run `vps-man` as root any time. The top shows the version, status and panel addr
  5) Restart panel              12) BBR on / off
  6) View panel logs            13) Live SSH log
  7) Update VPS-Man             14) SSL certificates
-                               15) Uninstall VPS-Man
+                               15) Live network speed
+                               16) Uninstall VPS-Man
 ```
 
 Other commands: `vps-man url`, `vps-man update`, `vps-man uninstall`, `vps-man version`.

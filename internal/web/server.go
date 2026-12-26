@@ -17,6 +17,7 @@ import (
 	"github.com/sahand363/vps-man/internal/actions"
 	"github.com/sahand363/vps-man/internal/auth"
 	"github.com/sahand363/vps-man/internal/config"
+	"github.com/sahand363/vps-man/internal/netmon"
 	"github.com/sahand363/vps-man/internal/scan"
 	"github.com/sahand363/vps-man/internal/security"
 	"github.com/sahand363/vps-man/internal/ssl"
@@ -79,6 +80,7 @@ func Run(cfg *config.Config) error {
 	}))
 	api.HandleFunc("GET /api/ssh/summary", s.authed(s.sshSummary))
 	api.HandleFunc("GET /api/ssh/stream", s.authed(s.sshStream))
+	api.HandleFunc("GET /api/net/stream", s.authed(s.netStream))
 
 	sub, _ := fs.Sub(staticFS, "static")
 	files := http.FileServer(http.FS(sub))
@@ -341,6 +343,30 @@ func (s *Server) sshStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			b, _ := json.Marshal(security.ParseLine(ln))
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			fl.Flush()
+		}
+	}
+}
+
+// netStream sends one live-speed snapshot per second while the browser watches.
+func (s *Server) netStream(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, 500, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	ch, done := netmon.M.Subscribe()
+	defer done()
+	fmt.Fprint(w, ": start\n\n")
+	fl.Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case b := <-ch:
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			fl.Flush()
 		}

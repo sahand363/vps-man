@@ -86,6 +86,13 @@ pre.box{background:#0d1120;border:1px solid var(--line);border-radius:10px;paddi
 #feed{max-height:calc(100vh - 380px);min-height:200px;overflow:auto;padding:0}
 #feed div{padding:5px 10px;border-bottom:1px solid #1b2133;font-size:12px}
 .k-accepted{color:var(--ok)}.k-failed,.k-invalid{color:var(--bad)}.k-closed,.k-other{color:var(--mute)}
+.speed{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.speed .v{font-size:40px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.speed .u{font-size:15px;font-weight:600;color:var(--mute);margin-left:4px}
+.dn{color:#12e07c}.up{color:#ff4d6a}
+.nums td{font-variant-numeric:tabular-nums;white-space:nowrap}
+#ngraph{width:100%;height:150px;display:block}
+.bigbtn{font-size:16px;padding:14px 26px;border-radius:12px}
 @keyframes s{to{transform:rotate(360deg)}}
 @media(max-width:800px){#app{grid-template-columns:1fr}aside{position:static;height:auto}aside .foot{position:static;margin-top:10px}main{padding:16px}}
 </style>
@@ -123,7 +130,7 @@ pre.box{background:#0d1120;border:1px solid var(--line);border-radius:10px;paddi
 const API = location.pathname.replace(/\/$/,'') + '/api';
 const TABS = [
   ['overview','◎','Overview'],['services','⚙','Services'],['packages','▦','Packages'],
-  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['security','⛨','Security'],['ssl','🔒','SSL'],['ssh','◉','SSH live'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
+  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['security','⛨','Security'],['ssl','🔒','SSL'],['ssh','◉','SSH live'],['net','⇅','Live speed'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
 let cur = 'overview', data = {}, filter = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -156,9 +163,9 @@ async function boot(){
     go(location.hash.slice(1) || 'overview');
   }catch(e){ if(e.message!=='unauthorized') toast(e.message,true); }
 }
-function go(k){ cur=k; location.hash=k; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('title').textContent = TABS.find(t=>t[0]===k)[2]; $('q').value=''; $('q').classList.toggle('hidden',['overview','cleanup','settings','security','ssh','ssl'].includes(k)); if(k!=='ssh') stopFeed(); load(k); }
+function go(k){ cur=k; location.hash=k; document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('title').textContent = TABS.find(t=>t[0]===k)[2]; $('q').value=''; $('q').classList.toggle('hidden',['overview','cleanup','settings','security','ssh','ssl'].includes(k)); if(k==='net') $('q').placeholder='Filter programs…'; else $('q').placeholder='Search…'; if(k!=='ssh') stopFeed(); if(k!=='net') stopNet(); load(k); }
 async function load(k, force){
-  if(['cleanup','settings'].includes(k)){ render(); return; }
+  if(['cleanup','settings','net'].includes(k)){ render(); return; }
   if(!data[k] || force){ $('view').innerHTML='<div class="spin"></div>'; try{ data[k] = await api('/'+({ssh:'ssh/summary'}[k]||k)); }catch(e){ $('view').innerHTML=`<div class="card err">${esc(e.message)}</div>`; return; } }
   if(cur===k) render();
 }
@@ -167,7 +174,7 @@ function chips(k, opts){ const f=filter[k]||opts[0][0]; return `<div class="chip
 
 function render(){
   reg.length=0; const v=$('view'), d=data[cur];
-  ({overview, services, packages, docker, ports, sites, security, ssh, ssl, cleanup, settings})[cur](v,d);
+  ({overview, services, packages, docker, ports, sites, security, ssh, net, ssl, cleanup, settings})[cur](v,d);
 }
 
 function overview(v,d){
@@ -333,6 +340,75 @@ async function fwOnDlg(){
   });
   $('fwall').onclick=()=>document.querySelectorAll('.fwk').forEach(c=>c.checked=true);
   $('fwnone').onclick=()=>document.querySelectorAll('.fwk').forEach(c=>{ if(!c.disabled) c.checked=false; });
+}
+
+// ---------- live speed ----------
+let nes=null, netLast=null, netHist=[], netIf='', netSort='now', netUnit='bits';
+function stopNet(){ if(nes){ nes.close(); nes=null; } }
+const fmtRate=bps=>{ if(netUnit==='bytes') return fmtB(bps)+'/s'; let b=bps*8; const u=['bit/s','kbit/s','Mbit/s','Gbit/s']; let i=0; while(b>=1000&&i<3){b/=1000;i++} return b.toFixed(i?(b<10?2:1):0)+' '+u[i]; };
+const rateParts=bps=>{ const t=fmtRate(bps).split(' '); return `${t[0]}<span class="u">${t[1]}</span>`; };
+function net(v){
+  if(!nes){
+    v.innerHTML=`<div class="card" style="text-align:center;padding:40px 20px">
+      <div class="mute" style="margin-bottom:18px">Measures the server's real download and upload speed every second,<br>and which programs use it (TCP connections, Docker containers included).</div>
+      <button class="btn primary bigbtn" onclick="startNet()">▶ Start live speed</button>
+      ${netLast?`<div class="mute" style="margin-top:14px;font-size:12px">Last run: ↓ ${fmtB(cur_if(netLast).down_total)} · ↑ ${fmtB(cur_if(netLast).up_total)} in ${Math.round(netLast.elapsed)}s</div>`:''}</div>`;
+    return;
+  }
+  if(!$('nview')){
+    v.innerHTML=`<div id="nview">
+     <div class="inl" style="margin-top:0"><button class="btn danger" onclick="stopNet();render()">■ Stop</button>
+      <select id="nif" style="width:auto" onchange="netIf=this.value;netHist=[];drawNet()"></select>
+      <select style="width:auto" onchange="netUnit=this.value;drawNet()"><option value="bits">Mbit/s</option><option value="bytes" ${netUnit==='bytes'?'selected':''}>MB/s</option></select>
+      <span class="mute" id="nel"></span></div>
+     <div class="speed" style="margin-top:12px">
+      <div class="card stat"><div class="k">↓ Download</div><div class="v dn" id="ndn">–</div><div class="s" id="ndt"></div></div>
+      <div class="card stat"><div class="k">↑ Upload</div><div class="v up" id="nup">–</div><div class="s" id="nut"></div></div>
+      <div class="card stat"><div class="k">Peak (this run)</div><div style="margin-top:8px" id="npk" class="mute"></div></div></div>
+     <div class="card" style="margin-top:14px;padding:12px"><svg id="ngraph" preserveAspectRatio="none"></svg><div class="mute" style="font-size:11px;display:flex;justify-content:space-between"><span>60 s ago</span><span id="nmax"></span><span>now</span></div></div>
+     <h3>Programs</h3>
+     <div class="chips" id="nsort"></div>
+     <div class="card tbl" id="napps"></div></div>`;
+  }
+  drawNet();
+}
+function cur_if(s){ return (s.ifaces||[]).find(i=>i.name===(netIf||s.default)) || (s.ifaces||[])[0] || {down:0,up:0,down_total:0,up_total:0,name:'?'}; }
+function startNet(){
+  stopNet(); netHist=[]; netLast=null; netIf='';
+  nes=new EventSource(API+'/net/stream');
+  nes.onmessage=m=>{ netLast=JSON.parse(m.data); const i=cur_if(netLast); netHist.push([i.down,i.up]); if(netHist.length>60) netHist.shift(); if(cur==='net') drawNet(); };
+  nes.onerror=()=>{ const e=$('nel'); if(e) e.textContent='reconnecting…'; };
+  render();
+}
+function drawNet(){
+  const s=netLast; if(!s||!$('nview')) return;
+  const sel=$('nif'), names=(s.ifaces||[]).map(i=>i.name);
+  if(sel.dataset.k!==names.join()){ sel.dataset.k=names.join(); sel.innerHTML=names.map(n=>`<option value="${esc(n)}" ${n===(netIf||s.default)?'selected':''}>${esc(n)}${n===s.default?' (internet)':''}</option>`).join(''); }
+  const i=cur_if(s);
+  $('nel').textContent=`measuring ${Math.round(s.elapsed)}s`;
+  $('ndn').innerHTML=rateParts(i.down); $('nup').innerHTML=rateParts(i.up);
+  $('ndt').textContent='total '+fmtB(i.down_total); $('nut').textContent='total '+fmtB(i.up_total);
+  const pd=Math.max(0,...netHist.map(h=>h[0])), pu=Math.max(0,...netHist.map(h=>h[1]));
+  $('npk').innerHTML=`<div>↓ <b class="dn">${fmtRate(pd)}</b></div><div>↑ <b class="up">${fmtRate(pu)}</b></div><div style="font-size:11px">last 60 s</div>`;
+  // graph
+  const g=$('ngraph'), W=g.clientWidth||600, H=g.clientHeight||150, max=Math.max(2048,pd,pu)*1.1, n=netHist.length;
+  const pts=k=>netHist.map((h,j)=>`${(W*(60-n+j)/59).toFixed(1)},${(H-H*h[k]/max).toFixed(1)}`).join(' ');
+  const area=(k,c)=>n<2?'':`<polygon points="${(W*(60-n)/59).toFixed(1)},${H} ${pts(k)} ${W},${H}" fill="${c}" fill-opacity=".18"/><polyline points="${pts(k)}" fill="none" stroke="${c}" stroke-width="1.6"/>`;
+  g.setAttribute('viewBox',`0 0 ${W} ${H}`); g.innerHTML=area(0,'#12e07c')+area(1,'#ff4d6a');
+  $('nmax').textContent='max '+fmtRate(max/1.1);
+  // programs
+  const S=[['now','Speed now'],['down','↓ speed'],['up','↑ speed'],['dtot','Most downloaded'],['utot','Most uploaded']];
+  $('nsort').innerHTML=S.map(([k,n])=>`<button class="chip ${netSort===k?'on':''}" onclick="netSort='${k}';drawNet()">${n}</button>`).join('');
+  const key={now:a=>a.down+a.up, down:a=>a.down, up:a=>a.up, dtot:a=>a.down_total, utot:a=>a.up_total}[netSort];
+  const apps=(s.apps||[]).filter(match).slice().sort((a,b)=>key(b)-key(a) || (b.down_total+b.up_total)-(a.down_total+a.up_total));
+  let sd=0, su=0; (s.apps||[]).forEach(a=>{ sd+=a.down; su+=a.up; });
+  const od=Math.max(0,i.down-sd), ou=Math.max(0,i.up-su);
+  $('napps').innerHTML = !s.tcp ? `<div class="mute" style="padding:14px">${esc(s.error||'Per-program data is not available.')}</div>` :
+   `<table class="nums"><tr><th>Program</th><th>↓ now</th><th>↑ now</th><th>↓ total</th><th>↑ total</th><th>Conn.</th></tr>${apps.map(a=>`<tr style="${a.conns?'':'opacity:.5'}">
+    <td><b>${esc(a.name)}</b> ${a.container?`<span class="b acc">🐳 ${esc(a.container)}</span>`:''}${a.unit?` <span class="b">${esc(a.unit)}</span>`:''}<div class="mono mute" style="font-size:11px">pid ${(a.pids||[]).join(', ')}${a.conns?'':' · closed'}</div></td>
+    <td class="dn">${a.down?fmtRate(a.down):'<span class="mute">0</span>'}</td><td class="up">${a.up?fmtRate(a.up):'<span class="mute">0</span>'}</td>
+    <td>${fmtB(a.down_total)}</td><td>${fmtB(a.up_total)}</td><td class="mute">${a.conns}</td></tr>`).join('')||'<tr><td class="mute" colspan="6">No program has internet traffic yet.</td></tr>'}
+    ${(i.name===s.default)?`<tr><td class="mute">Other<div style="font-size:11px">UDP, very short connections, kernel</div></td><td class="mute">${fmtRate(od)}</td><td class="mute">${fmtRate(ou)}</td><td></td><td></td><td></td></tr>`:''}</table>`;
 }
 
 let es=null;

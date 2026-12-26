@@ -200,3 +200,6 @@ func Ports() ([]Port, error) {
 	})
 	return res, nil
 }
+
+// ProcessInfo returns name, command line, user and systemd unit of one process.
+func ProcessInfo(pid int) Proc { return procInfo(pid, nil) }

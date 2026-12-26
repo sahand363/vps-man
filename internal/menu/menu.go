@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sort"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/sahand363/vps-man/internal/actions"
 	"github.com/sahand363/vps-man/internal/auth"
 	"github.com/sahand363/vps-man/internal/config"
+	"github.com/sahand363/vps-man/internal/netmon"
 	"github.com/sahand363/vps-man/internal/security"
 	"github.com/sahand363/vps-man/internal/ssl"
 	"github.com/sahand363/vps-man/internal/sysinfo"
@@ -118,6 +120,7 @@ func Run() {
 			"BBR on / off",
 			"Live SSH log",
 			"SSL certificates",
+			"Live network speed (per program)",
 			"Uninstall VPS-Man",
 		}
 		for i, it := range items {
@@ -196,6 +199,8 @@ func Run() {
 		case "14":
 			sslMenu()
 		case "15":
+			liveNet()
+		case "16":
 			if strings.ToLower(ask("Type 'uninstall' to remove VPS-Man completely: ")) == "uninstall" {
 				Uninstall()
 				return
@@ -544,4 +549,93 @@ func choosePorts() string {
 		}
 	}
 	return strings.Join(keep, ",")
+}
+
+func fmtRate(bps float64) string {
+	b := bps * 8
+	switch {
+	case b >= 1e9:
+		return fmt.Sprintf("%.2f Gbit/s", b/1e9)
+	case b >= 1e6:
+		return fmt.Sprintf("%.2f Mbit/s", b/1e6)
+	case b >= 1e3:
+		return fmt.Sprintf("%.1f kbit/s", b/1e3)
+	}
+	return fmt.Sprintf("%.0f bit/s", b)
+}
+
+func fmtBytes(n uint64) string {
+	f, u := float64(n), []string{"B", "KB", "MB", "GB", "TB"}
+	i := 0
+	for f >= 1024 && i < len(u)-1 {
+		f /= 1024
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f %s", f, u[i])
+}
+
+// liveNet shows the server's speed and every program's share, refreshed each second.
+func liveNet() {
+	fmt.Println("  Sort programs by: 1) speed now  2) total downloaded  3) total uploaded")
+	by := ask("Choose [1]: ")
+	ch, done := netmon.M.Subscribe()
+	defer done()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
+	fmt.Println(dim + "  Measuring… (Ctrl+C to go back)" + reset)
+	for {
+		select {
+		case <-sig:
+			fmt.Println()
+			return
+		case b := <-ch:
+			var s netmon.Snapshot
+			if json.Unmarshal(b, &s) != nil {
+				continue
+			}
+			var ifc netmon.IfaceRate
+			for _, i := range s.Ifaces {
+				if i.Name == s.Default || ifc.Name == "" {
+					ifc = i
+				}
+				if i.Name == s.Default {
+					break
+				}
+			}
+			apps := s.Apps
+			switch by {
+			case "2":
+				sort.SliceStable(apps, func(i, j int) bool { return apps[i].DownTotal > apps[j].DownTotal })
+			case "3":
+				sort.SliceStable(apps, func(i, j int) bool { return apps[i].UpTotal > apps[j].UpTotal })
+			}
+			fmt.Print("\033[H\033[2J")
+			fmt.Printf("  %s%sLive network speed%s  %s%s · %ds · Ctrl+C to go back%s\n\n", bold, purple, reset, dim, ifc.Name, int(s.Elapsed), reset)
+			fmt.Printf("  %s↓ %-16s%s  %s↑ %-16s%s\n", green, fmtRate(ifc.Down), reset, red, fmtRate(ifc.Up), reset)
+			fmt.Printf("  %stotal ↓ %-10s total ↑ %s%s\n\n", dim, fmtBytes(ifc.DownTotal), fmtBytes(ifc.UpTotal), reset)
+			if s.Error != "" {
+				fmt.Println(yellow + "  " + s.Error + reset)
+			}
+			fmt.Printf("  %s%-24s %14s %14s %10s %10s %5s%s\n", dim, "PROGRAM", "↓ NOW", "↑ NOW", "↓ TOTAL", "↑ TOTAL", "CONN", reset)
+			for i, a := range apps {
+				if i >= 20 {
+					fmt.Printf("  %s… %d more%s\n", dim, len(apps)-20, reset)
+					break
+				}
+				name := a.Name
+				if a.Container != "" {
+					name += " [" + a.Container + "]"
+				}
+				if len(name) > 24 {
+					name = name[:23] + "…"
+				}
+				fmt.Printf("  %-24s %s%14s%s %s%14s%s %10s %10s %5d\n", name, green, fmtRate(a.Down), reset, red, fmtRate(a.Up), reset,
+					fmtBytes(a.DownTotal), fmtBytes(a.UpTotal), a.Conns)
+			}
+		}
+	}
 }
