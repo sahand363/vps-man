@@ -91,7 +91,7 @@ pre.box{background:#0d1120;border:1px solid var(--line);border-radius:10px;paddi
 .speed .u{font-size:15px;font-weight:600;color:var(--mute);margin-left:4px}
 .dn{color:#12e07c}.up{color:#ff4d6a}
 .nums td{font-variant-numeric:tabular-nums;white-space:nowrap}
-#ngraph{width:100%;height:150px;display:block}
+#ngraph{width:100%;height:170px;display:block}
 .bigbtn{font-size:16px;padding:14px 26px;border-radius:12px}
 @keyframes s{to{transform:rotate(360deg)}}
 @media(max-width:800px){#app{grid-template-columns:1fr}aside{position:static;height:auto}aside .foot{position:static;margin-top:10px}main{padding:16px}}
@@ -343,29 +343,36 @@ async function fwOnDlg(){
 }
 
 // ---------- live speed ----------
-let nes=null, netLast=null, netHist=[], netIf='', netSort='now', netUnit='bits';
-function stopNet(){ if(nes){ nes.close(); nes=null; } }
+// netState: idle (never started) · live · paused (still measuring, screen frozen) · stopped (results kept)
+let nes=null, netLast=null, netShown=null, netHist=[], netShownHist=[], netIf='', netSort='now', netUnit='bits', netState='idle';
+function stopNet(){ if(nes){ nes.close(); nes=null; } if(netState==='live'||netState==='paused'){ netState='stopped'; netShown=netLast; netShownHist=netHist.slice(); } }
 const fmtRate=bps=>{ if(netUnit==='bytes') return fmtB(bps)+'/s'; let b=bps*8; const u=['bit/s','kbit/s','Mbit/s','Gbit/s']; let i=0; while(b>=1000&&i<3){b/=1000;i++} return b.toFixed(i?(b<10?2:1):0)+' '+u[i]; };
 const rateParts=bps=>{ const t=fmtRate(bps).split(' '); return `${t[0]}<span class="u">${t[1]}</span>`; };
+// a round axis top: 1, 2, 2.5 or 5 × 10^n in the unit shown (bits or bytes)
+function niceMax(bps){
+  const nice=v=>{ const p=Math.pow(10,Math.floor(Math.log10(v))); for(const m of [1,2,2.5,5,10]) if(m*p>=v) return m*p; return 10*p; };
+  if(netUnit==='bytes'){ const v=Math.max(bps,2048), k=Math.floor(Math.log(v)/Math.log(1024)), u=Math.pow(1024,k); return nice(v/u)*u; }
+  return nice(Math.max(bps*8,16000))/8;
+}
 function net(v){
-  if(!nes){
+  if(netState==='idle'){
     v.innerHTML=`<div class="card" style="text-align:center;padding:40px 20px">
       <div class="mute" style="margin-bottom:18px">Measures the server's real download and upload speed every second,<br>and which programs use it (TCP connections, Docker containers included).</div>
-      <button class="btn primary bigbtn" onclick="startNet()">▶ Start live speed</button>
-      ${netLast?`<div class="mute" style="margin-top:14px;font-size:12px">Last run: ↓ ${fmtB(cur_if(netLast).down_total)} · ↑ ${fmtB(cur_if(netLast).up_total)} in ${Math.round(netLast.elapsed)}s</div>`:''}</div>`;
+      <button class="btn primary bigbtn" onclick="startNet()">▶ Start live speed</button></div>`;
     return;
   }
   if(!$('nview')){
     v.innerHTML=`<div id="nview">
-     <div class="inl" style="margin-top:0"><button class="btn danger" onclick="stopNet();render()">■ Stop</button>
-      <select id="nif" style="width:auto" onchange="netIf=this.value;netHist=[];drawNet()"></select>
+     <div class="inl" style="margin-top:0"><span id="nctl" style="display:contents"></span>
+      <select id="nif" style="width:auto" onchange="netIf=this.value;drawNet()"></select>
       <select style="width:auto" onchange="netUnit=this.value;drawNet()"><option value="bits">Mbit/s</option><option value="bytes" ${netUnit==='bytes'?'selected':''}>MB/s</option></select>
       <span class="mute" id="nel"></span></div>
      <div class="speed" style="margin-top:12px">
       <div class="card stat"><div class="k">↓ Download</div><div class="v dn" id="ndn">–</div><div class="s" id="ndt"></div></div>
       <div class="card stat"><div class="k">↑ Upload</div><div class="v up" id="nup">–</div><div class="s" id="nut"></div></div>
-      <div class="card stat"><div class="k">Peak (this run)</div><div style="margin-top:8px" id="npk" class="mute"></div></div></div>
-     <div class="card" style="margin-top:14px;padding:12px"><svg id="ngraph" preserveAspectRatio="none"></svg><div class="mute" style="font-size:11px;display:flex;justify-content:space-between"><span>60 s ago</span><span id="nmax"></span><span>now</span></div></div>
+      <div class="card stat"><div class="k">Peak (last 60 s)</div><div style="margin-top:8px" id="npk" class="mute"></div></div></div>
+     <div class="card" style="margin-top:14px;padding:12px"><svg id="ngraph"></svg>
+      <div class="mute" style="font-size:11px;display:flex;gap:14px;justify-content:flex-end;margin-top:4px"><span><b class="dn">━</b> download</span><span><b class="up">━</b> upload</span></div></div>
      <h3>Programs</h3>
      <div class="chips" id="nsort"></div>
      <div class="card tbl" id="napps"></div></div>`;
@@ -374,28 +381,42 @@ function net(v){
 }
 function cur_if(s){ return (s.ifaces||[]).find(i=>i.name===(netIf||s.default)) || (s.ifaces||[])[0] || {down:0,up:0,down_total:0,up_total:0,name:'?'}; }
 function startNet(){
-  stopNet(); netHist=[]; netLast=null; netIf='';
+  if(nes){ nes.close(); nes=null; }
+  netHist=[]; netLast=null; netShown=null; netShownHist=[]; netState='live';
   nes=new EventSource(API+'/net/stream');
-  nes.onmessage=m=>{ netLast=JSON.parse(m.data); const i=cur_if(netLast); netHist.push([i.down,i.up]); if(netHist.length>60) netHist.shift(); if(cur==='net') drawNet(); };
+  nes.onmessage=m=>{ netLast=JSON.parse(m.data); netHist.push(Object.fromEntries((netLast.ifaces||[]).map(f=>[f.name,[f.down,f.up]]))); if(netHist.length>60) netHist.shift();
+    if(netState==='live'){ netShown=netLast; netShownHist=netHist.slice(); if(cur==='net') drawNet(); } };
   nes.onerror=()=>{ const e=$('nel'); if(e) e.textContent='reconnecting…'; };
-  render();
+  const v=$('view'); v.innerHTML=''; render();
 }
+function pauseNet(){ netState='paused'; drawNet(); }
+function resumeNet(){ netState='live'; netShown=netLast||netShown; netShownHist=netHist.slice(); drawNet(); }
 function drawNet(){
-  const s=netLast; if(!s||!$('nview')) return;
-  const sel=$('nif'), names=(s.ifaces||[]).map(i=>i.name);
-  if(sel.dataset.k!==names.join()){ sel.dataset.k=names.join(); sel.innerHTML=names.map(n=>`<option value="${esc(n)}" ${n===(netIf||s.default)?'selected':''}>${esc(n)}${n===s.default?' (internet)':''}</option>`).join(''); }
-  const i=cur_if(s);
-  $('nel').textContent=`measuring ${Math.round(s.elapsed)}s`;
+  if(!$('nview')) return;
+  if($('nctl').dataset.s!==netState){ $('nctl').dataset.s=netState; $('nctl').innerHTML = netState==='stopped'
+    ? `<button class="btn primary" onclick="startNet()">▶ Start again</button><span class="b">stopped</span>`
+    : `${netState==='paused'?'<button class="btn primary" onclick="resumeNet()">▶ Resume</button>':'<button class="btn" onclick="pauseNet()">❚❚ Pause</button>'}<button class="btn danger" onclick="stopNet();drawNet()">■ Stop</button>${netState==='paused'?'<span class="b warn">paused · still measuring</span>':''}`; }
+  const s=netShown; if(!s){ $('nel').textContent=netState==='stopped'?'no data yet':'measuring…'; return; }
+  const names=(s.ifaces||[]).map(i=>i.name);
+  if($('nif').dataset.k!==names.join()){ $('nif').dataset.k=names.join(); $('nif').innerHTML=names.map(n=>`<option value="${esc(n)}" ${n===(netIf||s.default)?'selected':''}>${esc(n)}${n===s.default?' (internet)':''}</option>`).join(''); }
+  const i=cur_if(s), hist=netShownHist.map(h=>h[i.name]||[0,0]);
+  $('nel').textContent=`${netState==='stopped'?'measured':netState==='paused'?'frozen at':'measuring'} ${Math.round(s.elapsed)}s`;
   $('ndn').innerHTML=rateParts(i.down); $('nup').innerHTML=rateParts(i.up);
   $('ndt').textContent='total '+fmtB(i.down_total); $('nut').textContent='total '+fmtB(i.up_total);
-  const pd=Math.max(0,...netHist.map(h=>h[0])), pu=Math.max(0,...netHist.map(h=>h[1]));
-  $('npk').innerHTML=`<div>↓ <b class="dn">${fmtRate(pd)}</b></div><div>↑ <b class="up">${fmtRate(pu)}</b></div><div style="font-size:11px">last 60 s</div>`;
-  // graph
-  const g=$('ngraph'), W=g.clientWidth||600, H=g.clientHeight||150, max=Math.max(2048,pd,pu)*1.1, n=netHist.length;
-  const pts=k=>netHist.map((h,j)=>`${(W*(60-n+j)/59).toFixed(1)},${(H-H*h[k]/max).toFixed(1)}`).join(' ');
-  const area=(k,c)=>n<2?'':`<polygon points="${(W*(60-n)/59).toFixed(1)},${H} ${pts(k)} ${W},${H}" fill="${c}" fill-opacity=".18"/><polyline points="${pts(k)}" fill="none" stroke="${c}" stroke-width="1.6"/>`;
-  g.setAttribute('viewBox',`0 0 ${W} ${H}`); g.innerHTML=area(0,'#12e07c')+area(1,'#ff4d6a');
-  $('nmax').textContent='max '+fmtRate(max/1.1);
+  const pd=Math.max(0,...hist.map(h=>h[0])), pu=Math.max(0,...hist.map(h=>h[1]));
+  $('npk').innerHTML=`<div>↓ <b class="dn">${fmtRate(pd)}</b></div><div>↑ <b class="up">${fmtRate(pu)}</b></div>`;
+  // graph with a labeled speed axis
+  const g=$('ngraph'), W=g.clientWidth||600, H=g.clientHeight||170, L=78, T=8, B=18, gw=W-L-6, gh=H-T-B;
+  const max=niceMax(Math.max(pd,pu)), n=hist.length, x=j=>L+gw*(60-n+j)/59, y=b=>T+gh-gh*Math.min(b,max)/max;
+  let grid='';
+  for(let k=0;k<=4;k++){ const val=max*k/4, yy=y(val).toFixed(1);
+    grid+=`<line x1="${L}" x2="${W-6}" y1="${yy}" y2="${yy}" stroke="#ffffff" stroke-opacity="${k?0.08:0.2}" ${k?'stroke-dasharray="3 4"':''}/>
+      <text x="${L-8}" y="${(+yy+4).toFixed(1)}" text-anchor="end" fill="#8b93ad" font-size="11">${k?fmtRate(val).replace(/\.0+ /,' ').replace(/(\.\d)0 /,'$1 '):'0'}</text>`; }
+  for(const [sec,lab] of [[60,'60 s'],[30,'30 s'],[0,'now']]){ const xx=(L+gw*(59-Math.min(sec,59))/59).toFixed(1);
+    grid+=`<text x="${xx}" y="${H-4}" text-anchor="${sec===60?'start':sec?'middle':'end'}" fill="#8b93ad" font-size="11">${lab}</text>`; }
+  const pts=k=>hist.map((h,j)=>`${x(j).toFixed(1)},${y(h[k]).toFixed(1)}`).join(' ');
+  const area=(k,c)=>n<2?'':`<polygon points="${x(0).toFixed(1)},${T+gh} ${pts(k)} ${x(n-1).toFixed(1)},${T+gh}" fill="${c}" fill-opacity=".16"/><polyline points="${pts(k)}" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/>`;
+  g.setAttribute('viewBox',`0 0 ${W} ${H}`); g.innerHTML=grid+area(0,'#12e07c')+area(1,'#ff4d6a');
   // programs
   const S=[['now','Speed now'],['down','↓ speed'],['up','↑ speed'],['dtot','Most downloaded'],['utot','Most uploaded']];
   $('nsort').innerHTML=S.map(([k,n])=>`<button class="chip ${netSort===k?'on':''}" onclick="netSort='${k}';drawNet()">${n}</button>`).join('');
