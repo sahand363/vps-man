@@ -11,8 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"sort"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -587,6 +587,14 @@ func liveNet() {
 	signal.Notify(sig, os.Interrupt)
 	defer signal.Stop(sig)
 	fmt.Println(dim + "  Measuring… (Ctrl+C to go back)" + reset)
+	now := time.Now()
+	rep := netmon.U.Report()
+	td, tu := rep.Sum(rep.Today)
+	md, mu := rep.Sum(now.Format("2006-01") + "-01")
+	usage := fmt.Sprintf("  %sUsage  today ↓ %s ↑ %s · this month ↓ %s ↑ %s%s\n", dim, fmtBytes(td), fmtBytes(tu), fmtBytes(md), fmtBytes(mu), reset)
+	if len(rep.Days) == 0 {
+		usage = dim + "  Usage history starts once the panel service runs this version.\n" + reset
+	}
 	for {
 		select {
 		case <-sig:
@@ -616,7 +624,8 @@ func liveNet() {
 			fmt.Print("\033[H\033[2J")
 			fmt.Printf("  %s%sLive network speed%s  %s%s · %ds · Ctrl+C to go back%s\n\n", bold, purple, reset, dim, ifc.Name, int(s.Elapsed), reset)
 			fmt.Printf("  %s↓ %-16s%s  %s↑ %-16s%s\n", green, fmtRate(ifc.Down), reset, red, fmtRate(ifc.Up), reset)
-			fmt.Printf("  %stotal ↓ %-10s total ↑ %s%s\n\n", dim, fmtBytes(ifc.DownTotal), fmtBytes(ifc.UpTotal), reset)
+			fmt.Printf("  %stotal ↓ %-10s total ↑ %s%s\n", dim, fmtBytes(ifc.DownTotal), fmtBytes(ifc.UpTotal), reset)
+			fmt.Println(usage)
 			if s.Error != "" {
 				fmt.Println(yellow + "  " + s.Error + reset)
 			}

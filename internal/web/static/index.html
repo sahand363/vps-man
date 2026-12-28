@@ -132,7 +132,7 @@ pre.box{background:#0d1120;border:1px solid var(--line);border-radius:10px;paddi
 const API = location.pathname.replace(/\/$/,'') + '/api';
 const TABS = [
   ['overview','◎','Overview'],['services','⚙','Services'],['packages','▦','Packages'],
-  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['security','⛨','Security'],['ssl','🔒','SSL'],['ssh','◉','SSH live'],['net','⇅','Live speed'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
+  ['docker','◈','Docker'],['ports','⇄','Ports'],['sites','◍','Sites'],['security','⛨','Security'],['ssl','🔒','SSL'],['ssh','◉','SSH live'],['net','⇅','Network'],['cleanup','✦','Cleanup'],['settings','⚿','Settings']];
 let cur = 'overview', data = {}, filter = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -189,8 +189,11 @@ function overview(v,d){
    <div class="card stat" style="cursor:pointer" onclick="go('services')"><div class="k">Services</div><div class="v">${d.services_active}</div><div class="s">active of ${d.services_total}</div></div>
    <div class="card stat" style="cursor:pointer" onclick="go('ports')"><div class="k">Open ports</div><div class="v">${d.ports_total}</div><div class="s">${d.ports_public} reachable from outside</div></div>
    <div class="card stat" style="cursor:pointer" onclick="go('sites')"><div class="k">Websites</div><div class="v">${d.sites_total}</div><div class="s">nginx · apache · caddy</div></div>
+   <div class="card stat" style="cursor:pointer" onclick="netSub='usage';go('net')"><div class="k">Internet today</div><div style="margin-top:6px;font-size:18px;font-weight:700" id="ovu"><span class="mute">…</span></div><div class="s" id="ovm">this month</div></div>
    <div class="card stat" style="cursor:pointer" onclick="go('docker')"><div class="k">Docker</div><div class="v" style="font-size:18px">${d.docker?'Installed':'Not installed'}</div><div class="s">containers & images</div></div>
   </div>`;
+  api('/net/usage').then(u=>{ usage=u; const {sum}=usageSums(u), [td,tu]=sum(u.today,u.today), [md,mu]=sum(u.today.slice(0,8)+'01',u.today);
+    if($('ovu')){ $('ovu').innerHTML=`<span class="dn">↓ ${fmtB(td)}</span> <span class="up">↑ ${fmtB(tu)}</span>`; $('ovm').textContent=`this month ↓ ${fmtB(md)} ↑ ${fmtB(mu)}`; } }).catch(()=>{ if($('ovu')) $('ovu').textContent='–'; });
 }
 
 const stateB = a => a==='active'?'<span class="b ok">active</span>':a==='failed'?'<span class="b bad">failed</span>':`<span class="b">${esc(a)}</span>`;
@@ -356,7 +359,72 @@ function niceMax(bps){
   if(netUnit==='bytes'){ const v=Math.max(bps,2048), k=Math.floor(Math.log(v)/Math.log(1024)), u=Math.pow(1024,k); return nice(v/u)*u; }
   return nice(Math.max(bps*8,16000))/8;
 }
+let netSub='live', usage=null, usageRange='week';
 function net(v){
+  if(!$('nsub')) v.innerHTML=`<div class="chips" id="nsub"></div><div id="nbody"></div>`;
+  $('nsub').innerHTML=[['live','⇅ Live speed'],['usage','▦ Usage']].map(([k,n])=>`<button class="chip ${netSub===k?'on':''}" onclick="netSub='${k}';$('nbody').innerHTML='';net($('view'))">${n}</button>`).join('');
+  $('q').classList.toggle('hidden', netSub==='usage');
+  if(netSub==='usage') return usageView($('nbody'));
+  netLive($('nbody'));
+}
+// ---------- usage history ----------
+const dayAdd=(d,n)=>{ const t=new Date(d+'T00:00:00Z'); t.setUTCDate(t.getUTCDate()+n); return t.toISOString().slice(0,10); };
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const dayLabel=d=>`${MON[+d.slice(5,7)-1]} ${+d.slice(8)}`;
+function bytesMax(b){ const v=Math.max(b,1<<20), k=Math.floor(Math.log(v)/Math.log(1024)), u=Math.pow(1024,k), x=v/u, p=Math.pow(10,Math.floor(Math.log10(x)));
+  for(const m of [1,2,2.5,5,10]) if(m*p>=x) return m*p*u; return 10*p*u; }
+async function usageView(b){
+  if(!usage) b.innerHTML='<div class="spin"></div>';
+  try{ usage=await api('/net/usage'); }catch(e){ b.innerHTML=`<div class="card err">${esc(e.message)}</div>`; return; }
+  if(cur==='net' && netSub==='usage') drawUsage(b);
+}
+function usageSums(u){
+  const m={}; (u.days||[]).forEach(d=>m[d.d]=d);
+  const sum=(from,to)=>{ let dn=0,up=0; for(const d of u.days||[]) if(d.d>=from&&d.d<=to){dn+=d.down;up+=d.up} return [dn,up]; };
+  return {m,sum};
+}
+function drawUsage(b){
+  const u=usage, {m,sum}=usageSums(u), T=u.today;
+  const R={week:[7,'Last 7 days'],month:[30,'Last 30 days'],q:[90,'Last 3 months'],year:[12,'Last 12 months']};
+  let bars=[];
+  if(usageRange==='year'){
+    let y=+T.slice(0,4), mo=+T.slice(5,7);
+    for(let i=0;i<12;i++){ const key=`${y}-${String(mo).padStart(2,'0')}`; const [dn,up]=sum(key+'-01',key+'-31'); bars.unshift({k:key,label:MON[mo-1]+(mo===1||i===11?' '+String(y).slice(2):''),dn,up}); if(--mo===0){mo=12;y--;} }
+  } else {
+    const n=R[usageRange][0];
+    for(let i=n-1;i>=0;i--){ const d=dayAdd(T,-i), x=m[d]||{down:0,up:0}; bars.push({k:d,label:dayLabel(d),dn:x.down,up:x.up}); }
+  }
+  const tot=bars.reduce((a,x)=>[a[0]+x.dn,a[1]+x.up],[0,0]);
+  const [td,tu]=sum(T,T), [md,mu]=sum(T.slice(0,8)+'01',T);
+  const card=(k,dn,up,sub)=>`<div class="card stat"><div class="k">${k}</div><div style="margin-top:6px;font-size:20px;font-weight:700"><span class="dn">↓ ${fmtB(dn)}</span> &nbsp;<span class="up">↑ ${fmtB(up)}</span></div><div class="s">${sub}</div></div>`;
+  b.innerHTML=`<div class="speed">
+    ${card('Today',td,tu,'total '+fmtB(td+tu))}
+    ${card('This month',md,mu,'since '+dayLabel(T.slice(0,8)+'01')+' · total '+fmtB(md+mu))}
+    ${card(R[usageRange][1],tot[0],tot[1],'total '+fmtB(tot[0]+tot[1]))}</div>
+   <div class="inl" style="margin-top:14px">
+    <div class="chips" style="margin:0">${[['week','Week'],['month','Month'],['q','3 months'],['year','Year']].map(([k,n])=>`<button class="chip ${usageRange===k?'on':''}" onclick="usageRange='${k}';drawUsage($('nbody'))">${n}</button>`).join('')}</div>
+    <button class="btn sm" onclick="usageView($('nbody'))">↻ Refresh</button>
+    <span class="mute" style="font-size:12px">${esc(u.iface||'?')} · days in ${esc(u.tz)}${u.since?' · recorded since '+esc(u.since):''}</span></div>
+   <div class="card" style="margin-top:12px;padding:12px"><svg id="ugraph" style="width:100%;height:220px;display:block"></svg>
+    <div class="mute" style="font-size:11px;display:flex;gap:14px;justify-content:flex-end;margin-top:4px"><span><b class="dn">■</b> download</span><span><b class="up">■</b> upload</span></div></div>
+   <h3>${usageRange==='year'?'Months':'Days'}</h3>
+   <div class="card tbl"><table class="nums"><tr><th>${usageRange==='year'?'Month':'Day'}</th><th>↓ Download</th><th>↑ Upload</th><th>Total</th></tr>
+    ${bars.slice().reverse().filter(x=>x.dn||x.up).map(x=>`<tr><td>${usageRange==='year'?esc(MON[+x.k.slice(5)-1]+' '+x.k.slice(0,4)):esc(dayLabel(x.k)+(x.k===T?' · today':''))}</td><td class="dn">${fmtB(x.dn)}</td><td class="up">${fmtB(x.up)}</td><td>${fmtB(x.dn+x.up)}</td></tr>`).join('')||'<tr><td class="mute" colspan="4">No usage recorded in this range yet. History starts the day this version runs.</td></tr>'}</table></div>`;
+  // chart: grouped bars with a labeled byte axis
+  const g=$('ugraph'), W=g.clientWidth||700, H=220, L=70, Tp=8, B=22, gw=W-L-6, gh=H-Tp-B;
+  const max=bytesMax(Math.max(0,...bars.map(x=>Math.max(x.dn,x.up)))), y=v=>Tp+gh-gh*Math.min(v,max)/max;
+  let out='';
+  for(let k=0;k<=4;k++){ const yy=y(max*k/4).toFixed(1);
+    out+=`<line x1="${L}" x2="${W-6}" y1="${yy}" y2="${yy}" stroke="#fff" stroke-opacity="${k?0.08:0.2}" ${k?'stroke-dasharray="3 4"':''}/><text x="${L-8}" y="${(+yy+4).toFixed(1)}" text-anchor="end" fill="#8b93ad" font-size="11">${k?fmtB(max*k/4).replace('.0 ',' '):'0'}</text>`; }
+  const n=bars.length, slot=gw/n, bw=Math.max(1,Math.min(16,slot*0.36)), every=Math.ceil(n/(gw/56));
+  bars.forEach((x,i)=>{ const cx=L+slot*(i+.5);
+    out+=`<g><title>${esc(usageRange==='year'?x.k:x.k)}  ↓ ${fmtB(x.dn)}  ↑ ${fmtB(x.up)}</title><rect x="${cx-slot/2}" y="${Tp}" width="${slot}" height="${gh}" fill="transparent"/>
+      <rect x="${(cx-bw-0.5).toFixed(1)}" y="${y(x.dn).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Tp+gh-y(x.dn)).toFixed(1)}" rx="1.5" fill="#12e07c"/>
+      <rect x="${(cx+0.5).toFixed(1)}" y="${y(x.up).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Tp+gh-y(x.up)).toFixed(1)}" rx="1.5" fill="#ff4d6a"/></g>`;
+    if((n-1-i)%every===0) out+=`<text x="${(i===n-1?Math.min(cx+slot/2,W-6):cx).toFixed(1)}" y="${H-5}" text-anchor="${i===n-1?'end':i===0?'start':'middle'}" fill="#8b93ad" font-size="11">${esc(x.label)}</text>`; });
+  g.setAttribute('viewBox',`0 0 ${W} ${H}`); g.innerHTML=out;
+}
+function netLive(v){
   if(netState==='idle'){
     v.innerHTML=`<div class="card" style="text-align:center;padding:40px 20px">
       <div class="mute" style="margin-bottom:18px">Measures the server's real download and upload speed every second,<br>and which programs use it (TCP connections, Docker containers included).</div>

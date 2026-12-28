@@ -39,6 +39,8 @@ const cookieName = "vpsman_session"
 func Run(cfg *config.Config) error {
 	s := &Server{cfg: cfg, sessions: auth.NewSessions(), limiter: auth.NewLimiter()}
 	base := "/" + strings.Trim(cfg.BasePath, "/")
+	netmon.UsagePath = config.Dir + "/usage.json"
+	netmon.StartUsage(netmon.UsagePath)
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/login", s.login)
 	api.HandleFunc("POST /api/logout", s.logout)
@@ -81,6 +83,7 @@ func Run(cfg *config.Config) error {
 	api.HandleFunc("GET /api/ssh/summary", s.authed(s.sshSummary))
 	api.HandleFunc("GET /api/ssh/stream", s.authed(s.sshStream))
 	api.HandleFunc("GET /api/net/stream", s.authed(s.netStream))
+	api.HandleFunc("GET /api/net/usage", s.authed(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, netmon.U.Report()) }))
 
 	sub, _ := fs.Sub(staticFS, "static")
 	files := http.FileServer(http.FS(sub))
