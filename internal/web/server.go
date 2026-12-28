@@ -83,7 +83,13 @@ func Run(cfg *config.Config) error {
 	api.HandleFunc("GET /api/ssh/summary", s.authed(s.sshSummary))
 	api.HandleFunc("GET /api/ssh/stream", s.authed(s.sshStream))
 	api.HandleFunc("GET /api/net/stream", s.authed(s.netStream))
-	api.HandleFunc("GET /api/net/usage", s.authed(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, netmon.U.Report()) }))
+	api.HandleFunc("GET /api/net/usage", s.authed(func(w http.ResponseWriter, r *http.Request) {
+		from := r.URL.Query().Get("from")
+		if _, err := time.Parse("2006-01-02", from); err != nil {
+			from = ""
+		}
+		writeJSON(w, netmon.U.ReportFrom(from))
+	}))
 
 	sub, _ := fs.Sub(staticFS, "static")
 	files := http.FileServer(http.FS(sub))

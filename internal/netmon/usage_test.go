@@ -37,3 +37,20 @@ func TestUsageTick(t *testing.T) {
 		t.Fatalf("report = %+v", rep)
 	}
 }
+
+func TestUsageApps(t *testing.T) {
+	r := &Recorder{}
+	r.f.Days = map[string][2]uint64{}
+	now := time.Now()
+	r.addApps(now.AddDate(0, 0, -10), map[string][2]uint64{"nginx": {5, 5}})
+	r.addApps(now, map[string][2]uint64{"nginx": {100, 10}, "docker:xray": {1000, 900}})
+	r.addApps(now, map[string][2]uint64{"nginx": {1, 1}})
+	r.path = "x" // pretend: do not read the saved file
+	rep := r.ReportFrom(now.AddDate(0, 0, -6).Format("2006-01-02"))
+	if len(rep.Apps) != 2 || rep.Apps[0].Name != "xray" || rep.Apps[0].Kind != "docker" || rep.Apps[1].Down != 101 {
+		t.Fatalf("apps = %+v", rep.Apps)
+	}
+	if rep.AppsSince != now.AddDate(0, 0, -10).Format("2006-01-02") {
+		t.Fatalf("since = %s", rep.AppsSince)
+	}
+}

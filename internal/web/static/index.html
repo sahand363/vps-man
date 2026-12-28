@@ -373,15 +373,34 @@ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','De
 const dayLabel=d=>`${MON[+d.slice(5,7)-1]} ${+d.slice(8)}`;
 function bytesMax(b){ const v=Math.max(b,1<<20), k=Math.floor(Math.log(v)/Math.log(1024)), u=Math.pow(1024,k), x=v/u, p=Math.pow(10,Math.floor(Math.log10(x)));
   for(const m of [1,2,2.5,5,10]) if(m*p>=x) return m*p*u; return 10*p*u; }
+function usageFrom(T){ T=T||new Date().toISOString().slice(0,10);
+  if(usageRange==='year'){ let y=+T.slice(0,4), m=+T.slice(5,7)-11; if(m<1){m+=12;y--} return `${y}-${String(m).padStart(2,'0')}-01`; }
+  return dayAdd(T,-({week:7,month:30,q:90}[usageRange]-1)); }
 async function usageView(b){
   if(!usage) b.innerHTML='<div class="spin"></div>';
-  try{ usage=await api('/net/usage'); }catch(e){ b.innerHTML=`<div class="card err">${esc(e.message)}</div>`; return; }
+  try{ usage=await api('/net/usage?from='+usageFrom(usage&&usage.today)); }catch(e){ b.innerHTML=`<div class="card err">${esc(e.message)}</div>`; return; }
   if(cur==='net' && netSub==='usage') drawUsage(b);
 }
 function usageSums(u){
   const m={}; (u.days||[]).forEach(d=>m[d.d]=d);
   const sum=(from,to)=>{ let dn=0,up=0; for(const d of u.days||[]) if(d.d>=from&&d.d<=to){dn+=d.down;up+=d.up} return [dn,up]; };
   return {m,sum};
+}
+function usageApps(u,bars,tot){
+  if(!u.apps && !u.apps_since) return u.tcp?'':'<div class="card mute" style="margin-top:12px">Per-program usage needs the <code>ss</code> command (package iproute2).</div>';
+  const from=usageFrom(u.today), apps=(u.from===from?u.apps:null)||[];
+  // totals of the days that have per-program data, so "Other" is fair
+  const since=u.apps_since&&u.apps_since>from?u.apps_since:from;
+  let td=0,tu=0; for(const d of u.days||[]) if(d.d>=since&&d.d<=u.today){td+=d.down;tu+=d.up}
+  let sd=0,su=0; apps.forEach(a=>{sd+=a.down;su+=a.up});
+  const od=Math.max(0,td-sd), ou=Math.max(0,tu-su), all=Math.max(td+tu,sd+su,1);
+  const rows=apps.slice(0,30).map(a=>[a.kind==='docker'?'🐳 '+a.name:a.kind==='netns'?'◌ '+a.name:a.name, a.kind==='docker'?'container · all traffic incl. UDP':a.kind==='netns'?'network namespace':'program · TCP', a.down,a.up]);
+  if(apps.length>30){ let d=0,up=0; apps.slice(30).forEach(a=>{d+=a.down;up+=a.up}); rows.push([`${apps.length-30} more`,'',d,up]); }
+  if(od+ou>0) rows.push(['Other','UDP of host programs, very short connections, system',od,ou]);
+  const bar=v=>`<div class="bar" style="width:90px;display:inline-block;vertical-align:middle"><i style="width:${(100*v/all).toFixed(1)}%"></i></div> <span class="mute">${(100*v/all).toFixed(0)}%</span>`;
+  return `<h3>Programs</h3><div class="card tbl"><table class="nums"><tr><th>Program</th><th>↓ Download</th><th>↑ Upload</th><th>Total</th><th>Share</th></tr>
+   ${rows.map(r=>`<tr><td><b>${esc(r[0])}</b><div class="mute" style="font-size:11px">${esc(r[1])}</div></td><td class="dn">${fmtB(r[2])}</td><td class="up">${fmtB(r[3])}</td><td>${fmtB(r[2]+r[3])}</td><td>${bar(r[2]+r[3])}</td></tr>`).join('')||'<tr><td class="mute" colspan="5">Nothing recorded per program in this range yet.</td></tr>'}
+   </table></div>${u.apps_since&&u.apps_since>from?`<div class="mute" style="font-size:12px;margin-top:6px">Per-program data since ${esc(dayLabel(u.apps_since))}.</div>`:''}`;
 }
 function drawUsage(b){
   const u=usage, {m,sum}=usageSums(u), T=u.today;
@@ -402,11 +421,12 @@ function drawUsage(b){
     ${card('This month',md,mu,'since '+dayLabel(T.slice(0,8)+'01')+' · total '+fmtB(md+mu))}
     ${card(R[usageRange][1],tot[0],tot[1],'total '+fmtB(tot[0]+tot[1]))}</div>
    <div class="inl" style="margin-top:14px">
-    <div class="chips" style="margin:0">${[['week','Week'],['month','Month'],['q','3 months'],['year','Year']].map(([k,n])=>`<button class="chip ${usageRange===k?'on':''}" onclick="usageRange='${k}';drawUsage($('nbody'))">${n}</button>`).join('')}</div>
+    <div class="chips" style="margin:0">${[['week','Week'],['month','Month'],['q','3 months'],['year','Year']].map(([k,n])=>`<button class="chip ${usageRange===k?'on':''}" onclick="usageRange='${k}';drawUsage($('nbody'));usageView($('nbody'))">${n}</button>`).join('')}</div>
     <button class="btn sm" onclick="usageView($('nbody'))">↻ Refresh</button>
     <span class="mute" style="font-size:12px">${esc(u.iface||'?')} · days in ${esc(u.tz)}${u.since?' · recorded since '+esc(u.since):''}</span></div>
    <div class="card" style="margin-top:12px;padding:12px"><svg id="ugraph" style="width:100%;height:220px;display:block"></svg>
     <div class="mute" style="font-size:11px;display:flex;gap:14px;justify-content:flex-end;margin-top:4px"><span><b class="dn">■</b> download</span><span><b class="up">■</b> upload</span></div></div>
+   ${usageApps(u,bars,tot)}
    <h3>${usageRange==='year'?'Months':'Days'}</h3>
    <div class="card tbl"><table class="nums"><tr><th>${usageRange==='year'?'Month':'Day'}</th><th>↓ Download</th><th>↑ Upload</th><th>Total</th></tr>
     ${bars.slice().reverse().filter(x=>x.dn||x.up).map(x=>`<tr><td>${usageRange==='year'?esc(MON[+x.k.slice(5)-1]+' '+x.k.slice(0,4)):esc(dayLabel(x.k)+(x.k===T?' · today':''))}</td><td class="dn">${fmtB(x.dn)}</td><td class="up">${fmtB(x.up)}</td><td>${fmtB(x.dn+x.up)}</td></tr>`).join('')||'<tr><td class="mute" colspan="4">No usage recorded in this range yet. History starts the day this version runs.</td></tr>'}</table></div>`;

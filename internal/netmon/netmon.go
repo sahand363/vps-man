@@ -58,9 +58,12 @@ type Snapshot struct {
 
 // ---------- interfaces ----------
 
-func readDev() map[string][2]uint64 {
+func readDev() map[string][2]uint64 { return readDevAt("/proc/net/dev") }
+
+// readDevAt reads a net/dev file, e.g. /proc/<pid>/net/dev for another namespace.
+func readDevAt(path string) map[string][2]uint64 {
 	m := map[string][2]uint64{}
-	b, err := os.ReadFile("/proc/net/dev")
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return m
 	}
